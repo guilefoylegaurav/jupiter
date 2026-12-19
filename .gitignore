@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.DS_Store
+
+# Steering documents stay local (user policy).
+*.md
