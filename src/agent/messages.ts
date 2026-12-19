@@ -1,0 +1,48 @@
+/** Builds the conversation history in the AI SDK's message format; the only module that knows it. */
+
+import type { ModelMessage, TextPart, ToolCallPart, ToolResultPart } from "ai";
+
+import type { ToolCall } from "./models.js";
+
+/** The task and the window as it was when the task began. */
+export function userMessage(request: string, windowText: string): ModelMessage {
+  return { role: "user", content: `${request}\n\nThe window now:\n${windowText}` };
+}
+
+/** Kestrel's own line to the model; the prompt says these do not change the task. */
+export function noteMessage(text: string): ModelMessage {
+  return { role: "user", content: `[Kestrel note: ${text}]` };
+}
+
+/**
+ * One reply as it happened: its text and the calls that arrived, then one result per call.
+ * Calls the model was still writing when the reply was cut never arrived, so they are absent.
+ */
+export function replyMessages(
+  text: string,
+  calls: ReadonlyArray<{ call: ToolCall; result: string }>,
+): ModelMessage[] {
+  const content: Array<TextPart | ToolCallPart> = [];
+  if (text !== "") content.push({ type: "text", text });
+  for (const { call } of calls) {
+    content.push({
+      type: "tool-call",
+      toolCallId: call.id,
+      toolName: call.name,
+      input: call.input,
+    });
+  }
+  if (content.length === 0) return [];
+
+  const messages: ModelMessage[] = [{ role: "assistant", content }];
+  if (calls.length > 0) {
+    const results: ToolResultPart[] = calls.map(({ call, result }) => ({
+      type: "tool-result",
+      toolCallId: call.id,
+      toolName: call.name,
+      output: { type: "text", value: result },
+    }));
+    messages.push({ role: "tool", content: results });
+  }
+  return messages;
+}

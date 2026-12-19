@@ -1,0 +1,76 @@
+/** Contracts between the agent loop, the model client, and the action runner. No I/O here. */
+
+import type { ModelMessage } from "ai";
+
+export type ToolCall = {
+  id: string;
+  name: string;
+  input: unknown;
+  /** Set by the model client when the call failed its JSON schema or named no known tool. */
+  invalid?: string;
+};
+
+export type ToolSpec = {
+  name: string;
+  description: string;
+  /** JSON Schema of the arguments. */
+  parameters: Record<string, unknown>;
+};
+
+export type ModelRequest = { system: string; messages: ModelMessage[]; tools: ToolSpec[] };
+
+/** One streamed reply. A `call` is emitted as soon as that one call is complete. */
+export type ModelEvent =
+  | { type: "text"; text: string }
+  | { type: "call"; call: ToolCall }
+  /** The reply failed or broke off; the loop decides whether to retry. */
+  | { type: "error"; message: string };
+
+export type ModelClient = {
+  stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
+};
+
+/** What one non-`done` call did. The runner reports; the loop decides what happens next. */
+export type ActionResult =
+  /** Nothing was sent: bad arguments, blocked, the user said no, or the helper rejected the target. */
+  | { kind: "refused"; text: string }
+  /** New information and no input: a fresh read, an answer from the user, a hand-over. */
+  | { kind: "observed"; text: string }
+  | {
+      kind: "sent";
+      /** Receipt and what changed, as the model reads it. */
+      text: string;
+      /** Stable key of the target (e.g. its ID), for the no-effect guard; null for key presses. */
+      target: string | null;
+      delivery: "delivered" | "uncertain";
+      effect: "changed" | "none" | "unknown";
+      /** "a dialog", "a new window", ... when the action opened something. */
+      opened: string | null;
+      /** The user was asked before sending; the window may have moved meanwhile. */
+      waitedForUser: boolean;
+    };
+
+/**
+ * Runs actions against the target window and owns its snapshots. All screen text it
+ * returns must already be wrapped with `wrapScreen` (prompt.ts).
+ */
+export type ActionRunner = {
+  /** Reads the target window for the first request. */
+  initialWindow(): Promise<string>;
+  /** Fixes the snapshot this reply is planned from: each call's `expect` comes from it. */
+  beginReply(): void;
+  /** Runs one non-`done` call, including calls marked `invalid`. Never resends input. */
+  run(call: ToolCall, signal: AbortSignal): Promise<ActionResult>;
+};
+
+export type DoneOutcome = "success" | "partial" | "failed";
+
+export type TaskEnd =
+  | { status: "done"; outcome: DoneOutcome; summary: string; turns: number; reason?: string }
+  | { status: "stopped"; turns: number }
+  | { status: "failed"; reason: string; turns: number };
+
+export type LoopEvent =
+  | { type: "first_call"; turn: number; ms: number }
+  | { type: "reply"; turn: number; ms: number }
+  | { type: "action"; call: ToolCall; result: ActionResult };

@@ -1,0 +1,268 @@
+/**
+ * The agent loop: one model, one streamed reply per turn, each tool call run as soon as it
+ * is complete. Several actions may share a reply; a result the reply did not plan for ends
+ * it. The loop owns the conversation, unseen results, and guards; the runner owns windows.
+ */
+
+import type { ModelMessage } from "ai";
+
+import { newGuards, recordGuards, type Guards } from "./guards.js";
+import { noteMessage, replyMessages, userMessage } from "./messages.js";
+import type {
+  ActionResult,
+  ActionRunner,
+  DoneOutcome,
+  LoopEvent,
+  ModelClient,
+  TaskEnd,
+  ToolCall,
+} from "./models.js";
+import { SYSTEM_PROMPT } from "./prompt.js";
+import { DONE_ONLY, TOOLS, parseDone } from "./tools.js";
+
+const TURN_LIMIT = 30;
+const DONE_REFUSAL_LIMIT = 2;
+const PLAIN_ENDING_LIMIT = 2;
+
+const SKIP_STOPPED = "skipped: the user stopped the run. Nothing was sent.";
+const UNSEEN_IN_REPLY =
+  "refused: you have not seen the results of this reply's actions yet. Check them, then call done.";
+const INTERRUPTED =
+  "the reply was interrupted. Continue from the recorded results; do not repeat completed actions.";
+const PLAIN_AFTER_INPUT =
+  "you sent input in this run. Use a tool, or call done with an honest outcome.";
+const EMPTY_REPLY = "your reply was empty. Use a tool, or call done.";
+
+export type LoopDeps = {
+  model: ModelClient;
+  runner: ActionRunner;
+  /** Stop: once aborted, nothing more is sent. */
+  signal: AbortSignal;
+  onEvent: (event: LoopEvent) => void;
+};
+
+/** Task-wide state. Only this module changes it. */
+type Task = {
+  /** Append-only, so the provider can cache the prefix. */
+  messages: ModelMessage[];
+  /** First lines of actions whose outcome the model has not seen. */
+  unseen: string[];
+  guards: Guards;
+  turns: number;
+  doneRefusals: number;
+  plainEndings: number;
+  sentAny: boolean;
+};
+
+/** One reply as it happened: what goes into history, and whether it ended the task. */
+type Reply = {
+  text: string;
+  calls: Array<{ call: ToolCall; result: string }>;
+  end: TaskEnd | null;
+  interrupted: string | null;
+};
+
+// ---- Task -------------------------------------------------------------------------
+
+export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd> {
+  const task: Task = {
+    messages: [userMessage(request, await deps.runner.initialWindow())],
+    unseen: [],
+    guards: newGuards(),
+    turns: 0,
+    doneRefusals: 0,
+    plainEndings: 0,
+    sentAny: false,
+  };
+  try {
+    return await turns(task, deps);
+  } catch (error) {
+    // Stop interrupts the model stream or an approval wait by aborting; anything else is a real failure.
+    if (deps.signal.aborted) return stopped(task);
+    throw error;
+  }
+}
+
+async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
+  let retried = false;
+  while (task.turns < TURN_LIMIT) {
+    if (deps.signal.aborted) return stopped(task);
+    task.turns++;
+    deps.runner.beginReply();
+    const reply = await runReply(task, deps);
+
+    if (reply.interrupted !== null && reply.calls.length === 0) {
+      // Nothing ran, so the same request is tried once more; the partial text is dropped.
+      task.turns--;
+      if (retried) return { status: "failed", reason: reply.interrupted, turns: task.turns };
+      retried = true;
+      continue;
+    }
+    retried = false;
+
+    task.messages.push(...replyMessages(reply.text, reply.calls));
+    if (reply.end) return reply.end;
+    // Stop is checked at the top of the next turn and by salvage.
+    if (reply.interrupted !== null) task.messages.push(noteMessage(INTERRUPTED));
+    if (task.guards.stop !== null) return salvage(task, deps, task.guards.stop);
+    if (reply.calls.length === 0) {
+      const end = plainEnding(task, reply.text);
+      if (end) return end;
+    }
+  }
+  return salvage(task, deps, "the run reached its turn limit.");
+}
+
+/** A reply with no tool call: an answer if nothing was sent, otherwise a nudge, then partial. */
+function plainEnding(task: Task, text: string): TaskEnd | null {
+  if (text.trim() === "") {
+    task.messages.push(noteMessage(EMPTY_REPLY));
+    return null;
+  }
+  if (!task.sentAny)
+    return { status: "done", outcome: "success", summary: text, turns: task.turns };
+  task.plainEndings++;
+  if (task.plainEndings >= PLAIN_ENDING_LIMIT) {
+    return { status: "done", outcome: "partial", summary: text, turns: task.turns };
+  }
+  task.messages.push(noteMessage(PLAIN_AFTER_INPUT));
+  return null;
+}
+
+// ---- One reply --------------------------------------------------------------------
+
+/** Streams one reply and runs each call as soon as it is complete; stops when a result ends the reply. */
+async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
+  const reply: Reply = { text: "", calls: [], end: null, interrupted: null };
+  const cutReply = new AbortController(); // drops whatever the model is still writing
+  const signal = AbortSignal.any([deps.signal, cutReply.signal]);
+  const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: TOOLS };
+  const started = performance.now();
+  let sentThisReply = false;
+
+  try {
+    for await (const event of deps.model.stream(request, signal)) {
+      if (event.type === "text") {
+        reply.text += event.text;
+        continue;
+      }
+      if (event.type === "error") {
+        reply.interrupted = event.message;
+        break;
+      }
+
+      const call = event.call;
+      if (reply.calls.length === 0) {
+        deps.onEvent({ type: "first_call", turn: task.turns, ms: performance.now() - started });
+      }
+      if (call.name === "done") {
+        const judged = judgeDone(call, task, sentThisReply);
+        reply.calls.push({ call, result: judged.text });
+        reply.end = judged.end;
+        break; // done ends the reply, accepted or not
+      }
+      if (deps.signal.aborted) {
+        reply.calls.push({ call, result: SKIP_STOPPED });
+        break;
+      }
+
+      const result = await deps.runner.run(call, deps.signal);
+      if (result.kind === "sent") {
+        sentThisReply = true;
+        task.sentAny = true;
+      }
+      const nudge = afterResult(task, call, result);
+      reply.calls.push({
+        call,
+        result: nudge === null ? result.text : `${result.text}\n[Kestrel note: ${nudge}]`,
+      });
+      deps.onEvent({ type: "action", call, result });
+
+      if (endsReply(result) || task.guards.stop !== null) break;
+    }
+  } finally {
+    cutReply.abort();
+    deps.onEvent({ type: "reply", turn: task.turns, ms: performance.now() - started });
+  }
+  return reply;
+}
+
+/** The rest of the reply was planned before this result was known. */
+function endsReply(result: ActionResult): boolean {
+  if (result.kind !== "sent") return true; // refused, or new information
+  return (
+    result.delivery === "uncertain" ||
+    result.effect !== "changed" ||
+    result.opened !== null ||
+    result.waitedForUser
+  );
+}
+
+/** Updates unseen results and guards; returns a note for the model, if any. */
+function afterResult(task: Task, call: ToolCall, result: ActionResult): string | null {
+  if (result.kind === "observed") task.unseen = [];
+  if (result.kind === "sent" && (result.delivery === "uncertain" || result.effect !== "changed")) {
+    task.unseen.push(firstLine(result.text));
+  }
+  const verdict = recordGuards(task.guards, call, result);
+  task.guards = verdict.guards;
+  return verdict.nudge;
+}
+
+/** `success` needs every result seen, including those of actions earlier in this reply. */
+function judgeDone(
+  call: ToolCall,
+  task: Task,
+  sentThisReply: boolean,
+): { text: string; end: TaskEnd | null } {
+  const done = parseDone(call);
+  if (!done.ok) return { text: `error: ${done.message}`, end: null };
+  const { outcome, summary } = done.value;
+  const finish = (o: DoneOutcome): TaskEnd => ({
+    status: "done",
+    outcome: o,
+    summary,
+    turns: task.turns,
+  });
+
+  if (outcome !== "success") return { text: "done: the run ends.", end: finish(outcome) };
+  const why =
+    task.unseen.length > 0
+      ? `refused: you have not seen the result of: ${task.unseen.join("; ")}. Call read, then call done again, or call done with "partial".`
+      : sentThisReply
+        ? UNSEEN_IN_REPLY
+        : null;
+  if (why === null) return { text: "done: the run ends.", end: finish("success") };
+
+  task.doneRefusals++;
+  return { text: why, end: task.doneRefusals >= DONE_REFUSAL_LIMIT ? finish("partial") : null };
+}
+
+/** A guard or the turn limit stopped the run: one last request with only `done`, for an honest summary. */
+async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<TaskEnd> {
+  const failed: TaskEnd = { status: "failed", reason, turns: task.turns };
+  if (deps.signal.aborted) return stopped(task);
+  task.messages.push(
+    noteMessage(
+      `the run is stopping: ${reason} Only done is available: call done with "partial" or "failed" and say what was and was not done.`,
+    ),
+  );
+  const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: DONE_ONLY };
+  for await (const event of deps.model.stream(request, deps.signal)) {
+    if (event.type === "error") return failed;
+    if (event.type !== "call" || event.call.name !== "done") continue;
+    const done = parseDone(event.call);
+    if (!done.ok) return failed;
+    const outcome = done.value.outcome === "failed" ? "failed" : "partial";
+    return { status: "done", outcome, summary: done.value.summary, turns: task.turns, reason };
+  }
+  return failed;
+}
+
+function stopped(task: Task): TaskEnd {
+  return { status: "stopped", turns: task.turns };
+}
+
+function firstLine(text: string): string {
+  return text.split("\n", 1)[0] ?? text;
+}
