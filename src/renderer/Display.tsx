@@ -51,7 +51,7 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
             answer("app");
           }}
         >
-          Allow detected changes for this run <ArrowUpRightIcon size={13} />
+          Allow this app’s detected changes for this run <ArrowUpRightIcon size={13} />
         </button>
       )}
       <p className="decision-note">Waiting for your choice. Nothing is approved automatically.</p>

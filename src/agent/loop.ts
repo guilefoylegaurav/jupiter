@@ -45,8 +45,8 @@ export type LoopDeps = {
 type Task = {
   /** Append-only, so the provider can cache the prefix. */
   messages: ModelMessage[];
-  /** First lines of actions whose outcome the model has not seen. */
-  unseen: string[];
+  /** Actions whose outcome is unseen, bound to the window that must be observed. */
+  unseen: Array<{ scope: string | null; text: string }>;
   guards: Guards;
   turns: number;
   doneRefusals: number;
@@ -66,7 +66,7 @@ type Reply = {
 
 export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd> {
   const task: Task = {
-    messages: [userMessage(request, await deps.runner.initialWindow())],
+    messages: [],
     unseen: [],
     guards: newGuards(),
     turns: 0,
@@ -75,6 +75,8 @@ export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd>
     sentAny: false,
   };
   try {
+    deps.signal.throwIfAborted();
+    task.messages.push(userMessage(request, await deps.runner.initialContext(deps.signal)));
     return await turns(task, deps);
   } catch (error) {
     // Stop interrupts the model stream or an approval wait by aborting; anything else is a real failure.
@@ -136,7 +138,11 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
   const reply: Reply = { text: "", calls: [], end: null, interrupted: null };
   const cutReply = new AbortController(); // drops whatever the model is still writing
   const signal = AbortSignal.any([deps.signal, cutReply.signal]);
-  const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: TOOLS };
+  const request = {
+    system: SYSTEM_PROMPT,
+    messages: task.messages,
+    tools: deps.runner.tools ?? TOOLS,
+  };
   const started = performance.now();
   let sentThisReply = false;
 
@@ -206,9 +212,14 @@ function endsReply(result: ActionResult): boolean {
 
 /** Updates unseen results and guards; returns a note for the model, if any. */
 function afterResult(task: Task, call: ToolCall, result: ActionResult): string | null {
-  if (result.kind === "observed") task.unseen = [];
+  if (result.kind === "observed") {
+    task.unseen = task.unseen.filter((item) => item.scope !== (result.scope ?? null));
+  }
   if (result.kind === "sent" && (result.delivery === "uncertain" || result.effect !== "changed")) {
-    task.unseen.push(firstLine(result.text).replace(/\.$/, "")); // the refusal adds its own
+    task.unseen.push({
+      scope: result.scope ?? null,
+      text: firstLine(result.text).replace(/\.$/, ""),
+    });
   }
   const verdict = recordGuards(task.guards, call, result);
   task.guards = verdict.guards;
@@ -234,7 +245,7 @@ function judgeDone(
   if (outcome !== "success") return { text: "done: the run ends.", end: finish(outcome) };
   const why =
     task.unseen.length > 0
-      ? `refused: you have not seen the result of: ${task.unseen.join("; ")}. Call read, then call done again, or call done with "partial".`
+      ? `refused: you have not seen the result of: ${task.unseen.map((item) => item.text).join("; ")}. Read the affected window(s), then call done again, or call done with "partial".`
       : sentThisReply
         ? UNSEEN_IN_REPLY
         : null;

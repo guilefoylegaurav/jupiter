@@ -1,6 +1,9 @@
 /** Observed effects are separate from the user's permission to perform them. */
 import type { SnapshotNode } from "../helper/models.js";
 
+/** One run's explicit allowances, keyed by application identity rather than active window. */
+export type RunPermissions = { allowChanges: Set<string> };
+
 export type LocalContext = {
   target: SnapshotNode;
   ancestors: SnapshotNode[];

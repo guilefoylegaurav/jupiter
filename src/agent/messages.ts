@@ -4,9 +4,9 @@ import type { ModelMessage, TextPart, ToolCallPart, ToolResultPart } from "ai";
 
 import type { ToolCall } from "./models.js";
 
-/** The task and the window as it was when the task began. */
-export function userMessage(request: string, windowText: string): ModelMessage {
-  return { role: "user", content: `${request}\n\nThe window now:\n${windowText}` };
+/** The task plus initial context; desktop/window content is wrapped by its runner. */
+export function userMessage(request: string, context: string): ModelMessage {
+  return { role: "user", content: `${request}\n\nInitial context:\n${context}` };
 }
 
 /** Kestrel's own line to the model; the prompt says these do not change the task. */

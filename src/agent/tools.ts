@@ -9,7 +9,8 @@ import type { DoneOutcome, ToolCall, ToolSpec } from "./models.js";
 
 const ITEM_ID: JSONSchema7 = {
   type: "string",
-  description: "An item ID from the latest window text, like e12",
+  description:
+    "An item ID from the latest selected window text, like w1_e12 (or e12 in window-only mode)",
 };
 
 const CLICK: ToolSpec = {

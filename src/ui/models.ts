@@ -10,13 +10,19 @@ export type UiTarget = {
 export type ApprovalChoice = "yes" | "no" | "app";
 export type ResultOutcome = "success" | "partial" | "failed" | "stopped" | "uncertain";
 
-type RunView = { runId: string; target: UiTarget };
+type RunView = { runId: string };
 
 export type UiView =
   | { kind: "rest" }
   | { kind: "input" }
-  | (RunView & { kind: "acting"; label: string; stopping: boolean })
-  | (RunView & { kind: "approval"; approvalId: string; question: string; canAllowApp: boolean })
+  | (RunView & { kind: "acting"; target: UiTarget | null; label: string; stopping: boolean })
+  | (RunView & {
+      kind: "approval";
+      target: UiTarget;
+      approvalId: string;
+      question: string;
+      canAllowApp: boolean;
+    })
   | {
       kind: "result";
       outcome: ResultOutcome;
@@ -27,8 +33,8 @@ export type UiView =
 export type UiState = {
   revision: number;
   view: UiView;
-  target: UiTarget | null;
-  capturingTarget: boolean;
+  preparingContext: boolean;
+  desktopReady: boolean;
   issue: { kind: "permission" | "error"; message: string } | null;
   modelConfigured: boolean;
   /** Latest reported input count, not a sum or a percentage. */
@@ -36,7 +42,7 @@ export type UiState = {
 };
 
 export type UiCommand =
-  | { type: "open" | "collapse" | "retry-target" | "new-run" }
+  | { type: "open" | "collapse" | "retry-access" | "new-run" }
   /** Internal renderer-failure shutdown; no user-facing Quit control. */
   | { type: "quit" }
   | { type: "request-access" }

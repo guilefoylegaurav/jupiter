@@ -22,24 +22,25 @@ import { diffSnapshots, openedBy, renderChanges } from "../observation/diff.js";
 import { renderSnapshot } from "../observation/render.js";
 import { assess } from "../policy/assess.js";
 import { decide } from "../policy/decide.js";
-import type { PermissionMode } from "../policy/models.js";
+import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import { parseAction, type Action } from "./action.js";
 import { approvalBasis, approvalQuestion } from "./approval.js";
 import { prepareInput } from "./input.js";
-import type { AskUser } from "./models.js";
+import type { AskUser, Target } from "./models.js";
 
-export type { Approval, AskUser } from "./models.js";
+export type { Approval, AskUser, Target } from "./models.js";
 
 /** Above this many changed lines, or half the window, the model gets the whole window. */
 const MAX_DIFF_LINES = 40;
-
-export type Target = { pid: number; window: number; app: string };
 
 export type RunnerDeps = {
   helper: HelperProcess;
   target: Target;
   ask: AskUser;
   mode?: PermissionMode;
+  permissions?: RunPermissions;
+  /** Desktop selections namespace model-visible IDs; the helper still receives native IDs. */
+  referencePrefix?: string;
   /** Real execution boundaries, never inferred from animation or model prose. */
   onProgress?: (progress: { stage: "reading" | "dispatch"; label: string }) => void;
 };
@@ -47,12 +48,20 @@ export type RunnerDeps = {
 export class HelperRunner implements ActionRunner {
   private latest: WindowSnapshot | null = null;
   private planned: WindowSnapshot | null = null;
-  private allowChangesForRun = false;
+  private readonly permissions: RunPermissions;
 
-  constructor(private readonly deps: RunnerDeps) {}
+  constructor(private readonly deps: RunnerDeps) {
+    this.permissions = deps.permissions ?? { allowChanges: new Set() };
+  }
 
-  async initialWindow(): Promise<string> {
+  get windowTitle(): string | null {
+    return this.latest?.title ?? null;
+  }
+
+  async initialContext(signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
     const snapshot = await this.readWindow();
+    signal.throwIfAborted();
     this.planned = snapshot;
     return wrapScreen(renderSnapshot(snapshot));
   }
@@ -69,7 +78,7 @@ export class HelperRunner implements ActionRunner {
     if (action.tool === "read") return this.read();
 
     const planned = this.planned;
-    if (planned === null) throw new Error("run() before initialWindow()");
+    if (planned === null) throw new Error("run() before initialContext()");
     const latest = this.latest ?? planned;
     const current = await this.readWindow();
     signal.throwIfAborted();
@@ -87,7 +96,7 @@ export class HelperRunner implements ActionRunner {
       window: this.deps.target.window,
       session: planned.session,
       nonce: randomUUID(),
-      input,
+      input: nativeInput(input, this.deps.referencePrefix ?? ""),
     });
     return this.interpret(action, result, permission.value);
   }
@@ -103,7 +112,7 @@ export class HelperRunner implements ActionRunner {
     const assessment = assess(input, snapshot, app);
     const decision = decide(assessment, {
       mode: this.deps.mode ?? "ask",
-      allowChangesForRun: this.allowChangesForRun,
+      allowChangesForRun: this.permissions.allowChanges.has(this.permissionKey),
     });
     if (decision.kind === "handover") {
       return {
@@ -136,7 +145,9 @@ export class HelperRunner implements ActionRunner {
         message: `The window or approval context changed while waiting. Read and replan.\n${windowText(current)}\n`,
       };
     }
-    if (answer === "app" && decision.canAllowApp) this.allowChangesForRun = true;
+    if (answer === "app" && decision.canAllowApp) {
+      this.permissions.allowChanges.add(this.permissionKey);
+    }
     return { ok: true, value: true };
   }
 
@@ -161,9 +172,10 @@ export class HelperRunner implements ActionRunner {
       const text = `${receipt(action)} (${result.performed}), but the window could not be read afterwards (${why}). Call read to see it.`;
       return { ...sent, text, delivery: "delivered", effect: "unknown" };
     }
-    this.latest = result.after;
-    const changes = diffSnapshots(before, result.after);
-    const text = `${receipt(action)} (${result.performed}). ${changesText(changes, result.after)}`;
+    const after = this.scopedSnapshot(result.after);
+    this.latest = after;
+    const changes = diffSnapshots(before, after);
+    const text = `${receipt(action)} (${result.performed}). ${changesText(changes, after)}`;
     const effect = changes.length > 0 ? "changed" : "none";
     return { ...sent, text, delivery: "delivered", effect, opened: openedBy(changes) };
   }
@@ -208,24 +220,49 @@ export class HelperRunner implements ActionRunner {
   private async readWindow(): Promise<WindowSnapshot> {
     const { pid, window } = this.deps.target;
     this.deps.onProgress?.({ stage: "reading", label: `Reading ${this.deps.target.app}` });
-    const snapshot = await this.deps.helper.read(pid, window);
+    const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
+    this.latest = snapshot;
+    return snapshot;
+  }
+
+  private scopedSnapshot(snapshot: WindowSnapshot): WindowSnapshot {
+    const { pid, window } = this.deps.target;
     if (snapshot.pid !== pid || snapshot.window !== window) {
       throw new Error("The helper returned a different target window.");
     }
-    this.latest = snapshot;
-    return snapshot;
+    const prefix = this.deps.referencePrefix;
+    if (!prefix) return snapshot;
+    return {
+      ...snapshot,
+      nodes: snapshot.nodes.map((node) => ({
+        ...node,
+        id: node.id === null ? null : `${prefix}${node.id}`,
+      })),
+      retired: snapshot.retired.map((id) => `${prefix}${id}`),
+    };
+  }
+
+  private get permissionKey(): string {
+    return this.deps.target.appId ?? `${String(this.deps.target.pid)}:${this.deps.target.app}`;
   }
 
   /** After an act timed out the helper's state is unknown; a new process starts clean. */
   private async restartHelper(): Promise<string> {
     try {
       await this.deps.helper.restart();
+      this.permissions.allowChanges.clear();
       return " The helper was restarted, so IDs from earlier reads no longer work until you call read.";
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       return ` The helper could not be restarted (${error.message}); further actions will fail.`;
     }
   }
+}
+
+function nativeInput(input: ActInput, prefix: string): ActInput {
+  if (input.id === null || prefix === "") return input;
+  if (!input.id.startsWith(prefix)) throw new Error("The action has a different window reference.");
+  return { ...input, id: input.id.slice(prefix.length) };
 }
 
 function progressLabel(

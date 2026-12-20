@@ -64,6 +64,7 @@ export function printEnd(end: TaskEnd, totalMs: number): void {
 function outcome(result: ActionResult): string {
   if (result.kind === "refused") return result.text.split("\n", 1)[0] ?? "refused";
   if (result.kind === "observed") return "read the window";
+  if (result.kind === "context") return "refreshed desktop inventory";
   const opened = result.opened === null ? "" : `, opened ${result.opened}`;
   return `${result.delivery}, effect ${result.effect}${opened}`;
 }

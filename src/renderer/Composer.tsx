@@ -24,7 +24,7 @@ export function Composer({
       ? "Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart Kestrel."
       : null);
   const canSend = Boolean(
-    draft.trim() && state.target && state.modelConfigured && !state.capturingTarget,
+    draft.trim() && state.desktopReady && state.modelConfigured && !state.preparingContext,
   );
 
   useEffect(() => {
@@ -55,7 +55,7 @@ export function Composer({
             <button
               type="button"
               className="secondary-button request-access"
-              disabled={state.capturingTarget}
+              disabled={state.preparingContext}
               onClick={() => void send({ type: "request-access" })}
             >
               <ShieldCheckIcon size={14} />
@@ -65,11 +65,11 @@ export function Composer({
           <button
             type="button"
             className="secondary-button request-access"
-            disabled={state.capturingTarget}
-            onClick={() => void send({ type: "retry-target" })}
+            disabled={state.preparingContext}
+            onClick={() => void send({ type: "retry-access" })}
           >
             <ArrowClockwiseIcon size={14} />
-            Retry current window
+            Retry desktop access
           </button>
         </div>
       )}
@@ -113,12 +113,12 @@ export function Composer({
           {issue}
         </p>
       )}
-      {state.capturingTarget && (
+      {state.preparingContext && (
         <p className="capture-status" role="status">
-          Capturing current window…
+          Preparing desktop context…
         </p>
       )}
-      {!issue && !state.capturingTarget && (
+      {!issue && !state.preparingContext && (
         <p className="permission-note">
           <ShieldCheckIcon size={13} /> Routine actions run automatically; approvals follow your
           mode.
@@ -126,7 +126,7 @@ export function Composer({
       )}
       <div className="composer-bottom">
         <p className="privacy-note">
-          Relevant window content is sent to Google.
+          App/window titles and relevant content are sent to Google.
           <br />
           Every new run starts with fresh context.
         </p>

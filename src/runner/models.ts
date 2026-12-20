@@ -1,3 +1,10 @@
+export type Target = {
+  pid: number;
+  window: number;
+  app: string;
+  appId?: string | null;
+};
+
 /** "app" allows detected changes for this run, not protected or unclear actions. */
 export type Approval = "yes" | "no" | "app";
 

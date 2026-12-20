@@ -68,7 +68,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       </div>
       {view.kind === "acting" && (
         <div className="acting-status" data-hit>
-          <span className="acting-app">{view.target.app}</span>
+          <span className="acting-app">{view.target?.app ?? "Desktop"}</span>
           <span role="status" aria-live="polite">
             {view.label}
           </span>

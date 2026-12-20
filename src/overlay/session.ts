@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import { runTask } from "../agent/loop.js";
 import type { LoopEvent, TaskEnd } from "../agent/models.js";
+import { DesktopRunner } from "../desktop/runner.js";
 import { HelperError } from "../helper/models.js";
 import { HelperProcess } from "../helper/process.js";
 import { geminiClient } from "../model/gemini.js";
 import type { PermissionMode } from "../policy/models.js";
-import { HelperRunner, type Approval, type AskUser } from "../runner/runner.js";
+import type { Approval, AskUser } from "../runner/models.js";
 import type { UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
 import { currentWindow } from "./current-window.js";
-import { validateTarget } from "./targets.js";
 
 type Options = {
   helperPath: string | undefined;
@@ -21,7 +21,7 @@ type Options = {
 
 type ActiveRun = {
   id: string;
-  target: UiTarget;
+  runner: DesktopRunner;
   stop: AbortController;
   sent: boolean;
   uncertain: boolean;
@@ -42,16 +42,17 @@ export class OverlaySession {
   private run: ActiveRun | null = null;
   private approval: PendingApproval | null = null;
   private work: Promise<void> | null = null;
-  private captureWork: Promise<void> | null = null;
-  private captureStop: AbortController | null = null;
+  private contextWork: Promise<void> | null = null;
+  private contextStop: AbortController | null = null;
+  private focusHint: UiTarget | null = null;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly options: Options) {
     this.state = {
       revision: 0,
       view: { kind: "rest" },
-      target: null,
-      capturingTarget: false,
+      preparingContext: false,
+      desktopReady: false,
       issue: null,
       modelConfigured: options.apiKey !== "",
       inputTokens: null,
@@ -89,10 +90,16 @@ export class OverlaySession {
         await this.openInput();
         return;
       case "collapse":
-        this.captureStop?.abort();
-        this.update({ view: { kind: "rest" }, target: null, issue: null, capturingTarget: false });
+        this.contextStop?.abort();
+        this.focusHint = null;
+        this.update({
+          view: { kind: "rest" },
+          issue: null,
+          preparingContext: false,
+          desktopReady: false,
+        });
         return;
-      case "retry-target":
+      case "retry-access":
         if (this.state.view.kind !== "input") throw new Error("Open command input first.");
         await this.openInput();
         return;
@@ -121,7 +128,7 @@ export class OverlaySession {
       view: {
         kind: "acting",
         runId: run.id,
-        target: run.target,
+        target: targetForUi(run),
         label: "Stopping…",
         stopping: true,
       },
@@ -130,10 +137,10 @@ export class OverlaySession {
 
   async close(): Promise<void> {
     this.shutdown.abort();
-    this.captureStop?.abort();
+    this.contextStop?.abort();
     this.stop();
     await this.work;
-    await this.captureWork;
+    await this.contextWork;
     await this.helper?.stop();
     this.helper = null;
   }
@@ -160,53 +167,51 @@ export class OverlaySession {
   }
 
   private async openInput(): Promise<void> {
-    if (this.captureWork) throw new Error("Current-window capture is already in progress.");
+    if (this.contextWork) throw new Error("Desktop setup is already in progress.");
     const stop = new AbortController();
-    this.captureStop = stop;
+    this.contextStop = stop;
+    this.focusHint = null;
     this.update({
       view: { kind: "input" },
-      target: null,
-      capturingTarget: true,
+      preparingContext: true,
+      desktopReady: false,
       issue: null,
       inputTokens: null,
     });
-    this.captureWork = this.captureCurrentWindow(
-      AbortSignal.any([stop.signal, this.shutdown.signal]),
-    );
+    this.contextWork = this.prepareContext(AbortSignal.any([stop.signal, this.shutdown.signal]));
     try {
-      await this.captureWork;
+      await this.contextWork;
     } finally {
-      this.captureStop = null;
-      this.captureWork = null;
+      this.contextStop = null;
+      this.contextWork = null;
       if (!stop.signal.aborted && !this.shutdown.signal.aborted) {
-        this.update({ capturingTarget: false });
+        this.update({ preparingContext: false });
       }
     }
   }
 
-  private async captureCurrentWindow(signal: AbortSignal): Promise<void> {
+  private async prepareContext(signal: AbortSignal): Promise<void> {
     try {
       const target = await currentWindow(signal);
-      const helper = await this.getHelper();
-      await validateTarget(helper, target, signal);
+      await this.getHelper();
       const confirmed = await currentWindow(signal);
-      if (
-        target.pid !== confirmed.pid ||
-        target.window !== confirmed.window ||
-        target.title !== confirmed.title ||
-        target.app !== confirmed.app
-      ) {
-        throw new Error(
-          "The current window changed while opening Kestrel. Return to your app and retry.",
-        );
-      }
+      const unchanged =
+        target !== null &&
+        confirmed !== null &&
+        target.pid === confirmed.pid &&
+        target.window === confirmed.window &&
+        target.title === confirmed.title &&
+        target.app === confirmed.app;
       signal.throwIfAborted();
-      this.update({ target });
+      // Focus is only a hint. Discovery must still work when no current window exists
+      // or the user changed focus while opening input.
+      this.focusHint = unchanged ? target : null;
+      this.update({ desktopReady: true });
     } catch (error) {
       if (signal.aborted) return;
       const permission = error instanceof HelperError && error.failure.kind === "permission";
       this.update({
-        target: null,
+        desktopReady: false,
         issue: permission
           ? {
               kind: "permission",
@@ -220,43 +225,43 @@ export class OverlaySession {
 
   private submit(text: string): void {
     if (this.state.view.kind !== "input") throw new Error("Open a new run first.");
-    if (this.state.capturingTarget) throw new Error("Wait for current-window capture to finish.");
+    if (this.state.preparingContext) throw new Error("Wait for desktop setup to finish.");
     if (!this.options.apiKey) {
       throw new Error("Set GOOGLE_GENERATIVE_AI_API_KEY in .env, then restart Kestrel.");
     }
-    const target = this.state.target;
-    if (!target) throw new Error("No current window was captured. Return to your app and retry.");
+    const helper = this.helper;
+    if (!this.state.desktopReady || !helper)
+      throw new Error("Desktop access is not ready. Retry setup.");
     const run: ActiveRun = {
       id: randomUUID(),
-      target,
+      runner: new DesktopRunner({
+        helper,
+        focus: this.focusHint,
+        mode: this.options.mode,
+        ask: (question, signal, options) => this.ask(run)(question, signal, options),
+        onProgress: (progress) => {
+          if (progress.stage === "dispatch") run.dispatching = true;
+          this.progress(run, progress.label);
+        },
+      }),
       stop: new AbortController(),
       sent: false,
       uncertain: false,
       dispatching: false,
     };
+    this.focusHint = null;
     this.run = run;
     this.update({ issue: null, inputTokens: null });
-    this.progress(run, `Reading ${target.app}`);
+    this.progress(run, "Finding application windows");
     this.work = this.execute(run, text);
   }
 
   private async execute(run: ActiveRun, text: string): Promise<void> {
     try {
-      const helper = await this.getHelper();
-      await validateTarget(helper, run.target, run.stop.signal);
       run.stop.signal.throwIfAborted();
       const end = await runTask(text, {
         model: geminiClient({ apiKey: this.options.apiKey, model: this.options.model }),
-        runner: new HelperRunner({
-          helper,
-          target: run.target,
-          mode: this.options.mode,
-          ask: this.ask(run),
-          onProgress: (progress) => {
-            if (progress.stage === "dispatch") run.dispatching = true;
-            this.progress(run, progress.label);
-          },
-        }),
+        runner: run.runner,
         signal: run.stop.signal,
         onEvent: (event) => {
           this.event(run, event);
@@ -278,7 +283,7 @@ export class OverlaySession {
         view: {
           kind: "result",
           outcome: run.uncertain ? "uncertain" : run.stop.signal.aborted ? "stopped" : "failed",
-          target: run.target,
+          target: targetForUi(run),
           message,
         },
       });
@@ -290,8 +295,9 @@ export class OverlaySession {
 
   private progress(run: ActiveRun, label: string): void {
     if (this.run !== run || run.stop.signal.aborted) return;
+    const target = targetForUi(run);
     this.update({
-      view: { kind: "acting", runId: run.id, target: run.target, label, stopping: false },
+      view: { kind: "acting", runId: run.id, target, label, stopping: false },
     });
   }
 
@@ -310,6 +316,8 @@ export class OverlaySession {
   private ask(run: ActiveRun): AskUser {
     return (question, signal, { canAllowApp }) => {
       signal.throwIfAborted();
+      const target = targetForUi(run);
+      if (!target) throw new Error("Approval requires a selected action target.");
       return new Promise<Approval>((resolve, reject) => {
         const id = randomUUID();
         const cleanup = (): void => {
@@ -335,7 +343,7 @@ export class OverlaySession {
           view: {
             kind: "approval",
             runId: run.id,
-            target: run.target,
+            target,
             approvalId: id,
             question,
             canAllowApp,
@@ -352,15 +360,23 @@ function resultView(run: ActiveRun, end: TaskEnd): UiView {
       kind: "result",
       outcome: run.uncertain ? "uncertain" : "stopped",
       message: stoppedMessage(run),
-      target: run.target,
+      target: targetForUi(run),
     };
   }
   return {
     kind: "result",
     outcome: end.status === "failed" ? "failed" : end.outcome,
     message: end.status === "failed" ? end.reason : end.summary,
-    target: run.target,
+    target: targetForUi(run),
   };
+}
+
+/** Renderer receives a projection, not the coordinator's internal app/permission identity. */
+function targetForUi(run: ActiveRun): UiTarget | null {
+  const target = run.runner.target;
+  return target
+    ? { pid: target.pid, window: target.window, app: target.app, title: target.title }
+    : null;
 }
 
 function stoppedMessage(run: ActiveRun): string {

@@ -50,11 +50,15 @@ export type ActionResult =
   /** Nothing was sent: bad arguments, blocked, the user said no, or the helper rejected the target. */
   | { kind: "refused"; text: string }
   /** New information and no input: a fresh read, an answer from the user, a hand-over. */
-  | { kind: "observed"; text: string }
+  | { kind: "observed"; text: string; scope?: string }
+  /** Metadata only: discovery does not establish the outcome of any earlier input. */
+  | { kind: "context"; text: string }
   | {
       kind: "sent";
       /** Receipt and what changed, as the model reads it. */
       text: string;
+      /** Window identity for observations required after an uncertain/no-effect action. */
+      scope?: string;
       /** Stable key of the target (e.g. its ID), for the no-effect guard; null for key presses. */
       target: string | null;
       delivery: "delivered" | "uncertain";
@@ -70,8 +74,10 @@ export type ActionResult =
  * returns must already be wrapped with `wrapScreen` (prompt.ts).
  */
 export type ActionRunner = {
-  /** Reads the target window for the first request. */
-  initialWindow(): Promise<string>;
+  /** Initial inventory or window observation; never required to read every window. */
+  initialContext(signal: AbortSignal): Promise<string>;
+  /** Capability-specific additions; the window runner uses the default tools. */
+  tools?: ToolSpec[];
   /** Fixes the snapshot this reply is planned from: each call's `expect` comes from it. */
   beginReply(): void;
   /** Runs one non-`done` call, including calls marked `invalid`. Never resends input. */

@@ -9,7 +9,7 @@ export type Action =
   | { tool: "type"; text: string; id: string | null }
   | { tool: "key"; combo: string; repeat: number };
 
-const ITEM_ID = /^e\d+$/;
+const ITEM_ID = /^(?:w[1-9]\d*_)?e\d+$/;
 const MAX_REPEAT = 20;
 
 export function parseAction(call: ToolCall): Parsed<Action> {
@@ -22,11 +22,13 @@ export function parseAction(call: ToolCall): Parsed<Action> {
     case "read":
       return { ok: true, value: { tool: "read" } };
     case "click":
-      if (!isItemId(args.id)) return fail("click needs id, an item ID like e12");
+      if (!isItemId(args.id)) return fail("click needs an item ID from the selected window");
       return { ok: true, value: { tool: "click", id: args.id } };
     case "type": {
       if (typeof args.text !== "string" || args.text === "") return fail("type needs text");
-      if (args.id !== undefined && !isItemId(args.id)) return fail("type id must be like e12");
+      if (args.id !== undefined && !isItemId(args.id)) {
+        return fail("type needs an item ID from the selected window");
+      }
       return { ok: true, value: { tool: "type", text: args.text, id: args.id ?? null } };
     }
     case "key": {

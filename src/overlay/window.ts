@@ -143,7 +143,7 @@ function registerBridge(window: BrowserWindow, session: OverlaySession, renderer
         session.permissionRequested(systemPreferences.isTrustedAccessibilityClient(true));
       } else {
         const opening =
-          command.type === "open" || command.type === "new-run" || command.type === "retry-target";
+          command.type === "open" || command.type === "new-run" || command.type === "retry-access";
         if (opening) {
           const view = session.snapshot.view.kind;
           if (view === "acting" || view === "approval") {
@@ -160,7 +160,7 @@ function registerBridge(window: BrowserWindow, session: OverlaySession, renderer
           if (
             opening &&
             session.snapshot.view.kind === "input" &&
-            !session.snapshot.capturingTarget
+            !session.snapshot.preparingContext
           ) {
             window.setFocusable(true);
             window.focus();

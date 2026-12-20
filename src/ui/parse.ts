@@ -21,7 +21,7 @@ export function parseCommand(value: unknown): UiCommand {
   switch (input.type) {
     case "open":
     case "collapse":
-    case "retry-target":
+    case "retry-access":
     case "new-run":
     case "quit":
     case "request-access":

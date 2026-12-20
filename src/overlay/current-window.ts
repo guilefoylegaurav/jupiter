@@ -10,7 +10,7 @@ const CAPTURE_TIMEOUT_MS = 5_000;
 const CAPTURE_BINARY = fileURLToPath(new URL("../current-window", import.meta.url));
 
 /** Capture before enabling overlay focus. This probe reads only the frontmost app's focused window. */
-export async function currentWindow(signal: AbortSignal): Promise<UiTarget> {
+export async function currentWindow(signal: AbortSignal): Promise<UiTarget | null> {
   const { stdout } = await exec(CAPTURE_BINARY, [String(process.pid)], {
     signal,
     timeout: CAPTURE_TIMEOUT_MS,
@@ -26,7 +26,8 @@ export async function currentWindow(signal: AbortSignal): Promise<UiTarget> {
         message: "macOS app-control permission is missing.",
       });
     }
-    throw new Error("Could not capture the current window. Return to your app and reopen Kestrel.");
+    if (value.error === "unavailable") return null;
+    throw new Error("Invalid window capture error.");
   }
   if (
     !("pid" in value) ||
