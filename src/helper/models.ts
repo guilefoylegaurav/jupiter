@@ -65,7 +65,10 @@ export type ActInput =
   | { op: "press" | "click" | "click_point"; id: string; expect: Expect }
   | { op: "type"; text: string; id: string; expect: Expect }
   | { op: "type"; text: string; id: null; expect: null }
-  /** Navigation only in the runner. The helper validates this object, not keyboard focus. */
+  /**
+   * Navigation, or Return in a focused text field, in the runner. The helper validates this
+   * object, not keyboard focus; the runner checks focus against a fresh read.
+   */
   | { op: "key"; combo: string; repeat: number; id: string; expect: Expect };
 
 export type ActRequest = {

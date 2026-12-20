@@ -1,6 +1,7 @@
 /** Bind model actions to observed destinations before assessment and helper delivery. */
 import type { Parsed } from "../agent/tools.js";
 import type { ActInput, Expect, SnapshotNode, WindowSnapshot } from "../helper/models.js";
+import { isTextEntry } from "../policy/context.js";
 import type { Action } from "./action.js";
 
 const NAVIGATION = new Set([
@@ -16,6 +17,9 @@ const NAVIGATION = new Set([
   "pagedown",
 ]);
 const ACTIVATABLE = new Set(["button", "link", "menuitem", "checkbox", "radio", "tab"]);
+const SUBMISSION = new Set(["enter", "return"]);
+/** Hush's key parser names this key `enter` or `return`; send one spelling. */
+const SUBMISSION_COMBO = "return";
 
 export function prepareInput(
   action: Exclude<Action, { tool: "read" }>,
@@ -61,9 +65,17 @@ export function prepareInput(
     // A guarded activation, not a key sent to whichever field gains focus.
     return { ok: true, value: { op: clickOp(original), id: original.id, expect } };
   }
+  if (SUBMISSION.has(combo) && isTextEntry(current)) {
+    if (action.repeat !== 1) return fail("Repeated Return needs separate observed actions.");
+    // Same guards as navigation: the field was focused in the latest read and still is.
+    return {
+      ok: true,
+      value: { op: "key", combo: SUBMISSION_COMBO, repeat: 1, id: original.id, expect },
+    };
+  }
   if (!NAVIGATION.has(combo)) {
     return fail(
-      "The helper cannot bind this submission or shortcut to its focused destination. Click the actual control instead, or let the user perform the key.",
+      "The helper cannot bind this key or shortcut to its focused destination; Return is supported only in a focused text field. Click the actual control instead, or let the user perform the key.",
     );
   }
   return {

@@ -27,6 +27,10 @@ const SECURITY_FLOW =
   /\b(firewall|system protections?|app protection|two[- ]factor authentication|security settings)\b/iu;
 const TERMINAL_APP = /^(?:Terminal|iTerm2?|Ghostty|Warp|Alacritty|kitty|WezTerm|Hyper)$/iu;
 const TERMINAL_PANE = /\b(terminal|shell|command prompt|powershell)\b/iu;
+/** Browser address bars and search boxes, by the field's own label only. */
+const ADDRESS_BAR =
+  /\b(?:address and search bar|address bar|location bar|url bar|smart search field|enter (?:an? )?(?:web )?address|search)\b/iu;
+const SUBMISSION = ["enter", "return"];
 
 export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): Assessment {
   const target = input.id
@@ -66,6 +70,9 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
     };
   }
   if (input.op === "type") return assessTyping(context);
+  if (input.op === "key" && SUBMISSION.includes(input.combo.toLowerCase())) {
+    return assessSubmission(context);
+  }
   if (input.op === "key") return assessNavigation(input, target);
   if (isTextEntry(target))
     return { kind: "routine", reason: "Focus an input field without typing." };
@@ -87,6 +94,45 @@ function assessTyping(context: LocalContext): Assessment {
   return {
     kind: "routine",
     reason: "Edit an ordinary field; the app may observe or autosave typing.",
+  };
+}
+
+/** Return in a focused text field: its effect depends on what the field is for. */
+function assessSubmission(context: LocalContext): Assessment {
+  const { target } = context;
+  const name = target.name?.trim() ?? "";
+  const nearby = contextText(context);
+  if (!isTextEntry(target)) return unclear("Return here has no identified text field.");
+  if (target.role === "search") {
+    return { kind: "routine", reason: "Submit a search or go to an address." };
+  }
+  if (
+    target.role === "password" ||
+    SECRET.test(name) ||
+    SECRET.test(nearby) ||
+    PAYMENT.test(`${name}\n${nearby}`)
+  ) {
+    return {
+      kind: "user-step",
+      reason: "Submitting a password, code, or payment form is your step.",
+    };
+  }
+  if (SECURITY.test(name) || SECURITY_FLOW.test(nearby)) {
+    return {
+      kind: "always-ask",
+      reason: "Submitting a security setting requires one-time approval.",
+    };
+  }
+  if (["field", "combo"].includes(target.role) && ADDRESS_BAR.test(name)) {
+    return { kind: "routine", reason: "Submit a search or go to an address." };
+  }
+  if (!name && target.role !== "textarea") {
+    return unclear("This field has no accessible label identifying what Return would submit.");
+  }
+  return {
+    kind: "change",
+    effect: "submit",
+    reason: "Pressing Return here may send or submit what's in the field.",
   };
 }
 

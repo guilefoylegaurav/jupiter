@@ -39,7 +39,7 @@ const TYPE: ToolSpec = {
 const KEY: ToolSpec = {
   name: "key",
   description:
-    "Move focus/caret with tab, shift+tab, arrows, home, end, pageup or pagedown. Enter/return/space may activate an observed focused button through a guarded click. Raw field submission and other shortcuts are unsupported; click their observed control instead.",
+    "Move focus/caret with tab, shift+tab, arrows, home, end, pageup or pagedown. Enter/return/space may activate an observed focused button through a guarded click. Enter/return in the observed focused text field submits it (search, address bar, form or message), subject to permission. Other shortcuts are unsupported; click their observed control instead.",
   parameters: {
     type: "object",
     properties: {
