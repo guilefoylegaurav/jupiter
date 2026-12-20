@@ -1,5 +1,6 @@
 /** Desktop routing contracts. Window contents remain owned by the selected HelperRunner. */
 import type { Target } from "../runner/models.js";
+import type { Activity } from "../ui/models.js";
 
 export type DesktopWindow = Target & {
   appId: string | null;
@@ -15,7 +16,7 @@ export type Inventory = {
 };
 
 export type DesktopProgress = {
-  stage: "discovering" | "selected" | "reading" | "dispatch";
-  label: string;
+  stage: "discovering" | "selecting" | "reading" | "dispatch";
+  activity: Activity;
   target: DesktopWindow | null;
 };

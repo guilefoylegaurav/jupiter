@@ -6,7 +6,9 @@ import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay } from "./Display.js";
 import { useBackend } from "./use-backend.js";
+import { useHeldActivity } from "./use-held-activity.js";
 import { SURFACE_MORPH_SECONDS, useSurface } from "./use-surface.js";
+import { activityText, namesItsApp, visible } from "./wording.js";
 
 /** Routine short successes can recede; decisions, errors, and uncertainty never time out. */
 const SUCCESS_DISMISS_MS = 12_000;
@@ -25,6 +27,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
           ? "input"
           : "expanded";
   const surface = useSurface(bridge, desired);
+  const activity = useHeldActivity(state?.view.kind === "acting" ? state.view.activity : null);
 
   useEffect(() => {
     setFocused(Boolean(document.activeElement?.closest(".surface")));
@@ -53,6 +56,11 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
     if (active) void send({ type: "stop", runId: view.runId });
   };
   const issue = error ?? surface.error;
+  const stopping = view.kind === "acting" && view.activity.kind === "stopping";
+  const status = activity ? activityText(activity) : "";
+  const app =
+    view.kind === "acting" && activity && !namesItsApp(activity) ? view.target?.app : undefined;
+  const statusApp = app === undefined ? null : visible(app);
 
   return (
     <main
@@ -68,9 +76,9 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       </div>
       {view.kind === "acting" && (
         <div className="acting-status" data-hit>
-          <span className="acting-app">{view.target?.app ?? "Desktop"}</span>
+          {statusApp && <span className="acting-app">{statusApp}</span>}
           <span role="status" aria-live="polite">
-            {view.label}
+            {status}
           </span>
         </div>
       )}
@@ -79,8 +87,8 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
           className="orb-stop"
           data-hit
           onClick={stop}
-          disabled={view.stopping}
-          aria-label={view.stopping ? "Stopping run" : "Stop run"}
+          disabled={stopping}
+          aria-label={stopping ? "Stopping run" : "Stop run"}
           title="Stop run"
         >
           <SquareIcon size={12} weight="fill" />
@@ -129,7 +137,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
               aria-label="Open Kestrel command input"
               title={
                 view.kind === "acting"
-                  ? view.label
+                  ? [statusApp, status].filter(Boolean).join(" · ")
                   : "Kestrel · Click to give a command · Context usage unavailable"
               }
             >

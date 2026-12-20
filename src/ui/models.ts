@@ -1,4 +1,23 @@
 /** Data crossing the isolated renderer boundary. No Electron or provider imports. */
+import type { ApprovalRequest } from "../runner/models.js";
+
+export type { ApprovalControl, ApprovalRequest, ApprovalStep } from "../runner/models.js";
+
+/** What a run is doing now. The backend picks the state; the renderer picks the words. */
+export type Activity =
+  | { kind: "looking" }
+  | { kind: "opening"; app: string }
+  | { kind: "switching"; app: string }
+  | { kind: "reading" }
+  | { kind: "thinking" }
+  | { kind: "clicking"; control: string | null }
+  /** The field's label only, never the typed text. */
+  | { kind: "typing"; field: string | null }
+  /** The raw combo, like "shift+tab". */
+  | { kind: "key"; key: string }
+  /** Right after the user answered an approval. */
+  | { kind: "continuing"; allowed: boolean }
+  | { kind: "stopping" };
 
 export type UiTarget = {
   pid: number;
@@ -15,14 +34,9 @@ type RunView = { runId: string };
 export type UiView =
   | { kind: "rest" }
   | { kind: "input" }
-  | (RunView & { kind: "acting"; target: UiTarget | null; label: string; stopping: boolean })
-  | (RunView & {
-      kind: "approval";
-      target: UiTarget;
-      approvalId: string;
-      question: string;
-      canAllowApp: boolean;
-    })
+  | (RunView & { kind: "acting"; target: UiTarget | null; activity: Activity })
+  /** The request names the app and window being approved; there is no second target here. */
+  | (RunView & { kind: "approval"; approvalId: string; request: ApprovalRequest })
   | {
       kind: "result";
       outcome: ResultOutcome;

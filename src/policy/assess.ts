@@ -32,7 +32,7 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   const target = input.id
     ? snapshot.nodes.find((node) => node.id === input.id && !node.dup)
     : undefined;
-  if (!target) return unclear("The input has no observed destination.");
+  if (!target) return unclear("Kestrel didn’t see where this input would go.");
   const context = describeLocalContext(snapshot, target);
   const name = target.name?.trim() ?? "";
 
@@ -62,7 +62,7 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   ) {
     return {
       kind: "always-ask",
-      reason: "Input into a terminal or shell requires one-time approval.",
+      reason: "This input goes to a terminal or shell.",
     };
   }
   if (input.op === "type") return assessTyping(context);
@@ -78,11 +78,11 @@ function assessTyping(context: LocalContext): Assessment {
     return { kind: "routine", reason: "Type a search query, which is visible to the application." };
   }
   if (SECURITY.test(target.name ?? "") || SECURITY_FLOW.test(contextText(context))) {
-    return { kind: "always-ask", reason: "Editing a security setting requires one-time approval." };
+    return { kind: "always-ask", reason: "This edits a security setting." };
   }
-  if (!isTextEntry(target)) return unclear("The destination is not an identified editable field.");
+  if (!isTextEntry(target)) return unclear("The destination isn’t a recognized text field.");
   if (!target.name && !["search", "textarea"].includes(target.role)) {
-    return unclear("This field has no accessible label identifying its purpose.");
+    return unclear("This field has no label saying what it’s for.");
   }
   return {
     kind: "routine",
@@ -104,7 +104,7 @@ function assessNavigation(
   ) {
     return { kind: "routine", reason: "Move within an ordinary text field." };
   }
-  return unclear("The effect of this key is not established by the observed control.");
+  return unclear("The control doesn’t show what this key will do.");
 }
 
 function assessActivation(context: LocalContext): Assessment {
@@ -125,32 +125,31 @@ function assessActivation(context: LocalContext): Assessment {
     ((generic || ["checkbox", "switch", "radio"].includes(context.target.role)) &&
       SECURITY_FLOW.test(`${name}\n${nearby}`))
   ) {
-    return { kind: "always-ask", reason: "Changing security settings requires one-time approval." };
+    return { kind: "always-ask", reason: "This changes a security setting." };
   }
   if (DELETE.test(meaning)) {
     return {
       kind: "change",
       effect: "delete",
-      reason: "The control or its confirmation indicates deletion.",
+      reason: "The control or its confirmation mentions deleting.",
     };
   }
   if (UPLOAD.test(meaning)) {
-    return { kind: "change", effect: "upload", reason: "The control indicates a file upload." };
+    return { kind: "change", effect: "upload", reason: "The control mentions uploading a file." };
   }
   if (generic && SUBMIT.test(nearby)) {
     return {
       kind: "change",
       effect: "submit",
-      reason: "The confirmation's local context indicates submission.",
+      reason: "The surrounding dialog mentions sending or saving.",
     };
   }
-  if (generic || !name)
-    return unclear("This control's effect is not established by its label and context.");
+  if (generic || !name) return unclear("Its label and surroundings don’t say what it does.");
   if (SUBMIT.test(name)) {
     return {
       kind: "change",
       effect: "submit",
-      reason: "The control indicates sending, submitting, or saving.",
+      reason: "Its label suggests sending, submitting, or saving.",
     };
   }
   return {

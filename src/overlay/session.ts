@@ -8,7 +8,7 @@ import { HelperProcess } from "../helper/process.js";
 import { geminiClient } from "../model/gemini.js";
 import type { PermissionMode } from "../policy/models.js";
 import type { Approval, AskUser } from "../runner/models.js";
-import type { UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
+import type { Activity, UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
 import { currentWindow } from "./current-window.js";
 
 type Options = {
@@ -31,7 +31,7 @@ type ActiveRun = {
 type PendingApproval = {
   id: string;
   runId: string;
-  canAllowApp: boolean;
+  oneTimeOnly: boolean;
   settle: (choice: Approval) => void;
 };
 
@@ -75,7 +75,7 @@ export class OverlaySession {
       if (!pending || pending.runId !== command.runId || pending.id !== command.approvalId) {
         throw new Error("That decision is no longer pending.");
       }
-      if (command.choice === "app" && !pending.canAllowApp) {
+      if (command.choice === "app" && pending.oneTimeOnly) {
         throw new Error("This action requires one-time approval.");
       }
       pending.settle(command.choice);
@@ -129,8 +129,7 @@ export class OverlaySession {
         kind: "acting",
         runId: run.id,
         target: targetForUi(run),
-        label: "Stopping…",
-        stopping: true,
+        activity: { kind: "stopping" },
       },
     });
   }
@@ -238,10 +237,10 @@ export class OverlaySession {
         helper,
         focus: this.focusHint,
         mode: this.options.mode,
-        ask: (question, signal, options) => this.ask(run)(question, signal, options),
+        ask: (request, signal) => this.ask(run)(request, signal),
         onProgress: (progress) => {
           if (progress.stage === "dispatch") run.dispatching = true;
-          this.progress(run, progress.label);
+          this.progress(run, progress.activity);
         },
       }),
       stop: new AbortController(),
@@ -252,7 +251,7 @@ export class OverlaySession {
     this.focusHint = null;
     this.run = run;
     this.update({ issue: null, inputTokens: null });
-    this.progress(run, "Finding application windows");
+    this.progress(run, { kind: "looking" });
     this.work = this.execute(run, text);
   }
 
@@ -272,13 +271,7 @@ export class OverlaySession {
       run.uncertain ||= run.dispatching;
       const message = run.stop.signal.aborted
         ? stoppedMessage(run)
-        : `${describe(error)}${
-            run.uncertain
-              ? " An input may or may not have landed; inspect the app before trying again."
-              : run.sent
-                ? " Earlier inputs may already have changed the app."
-                : ""
-          }`;
+        : `${describe(error)}${failureSuffix(run)}`;
       this.update({
         view: {
           kind: "result",
@@ -293,16 +286,15 @@ export class OverlaySession {
     }
   }
 
-  private progress(run: ActiveRun, label: string): void {
+  /** After Stop the "stopping" activity is final for this run. */
+  private progress(run: ActiveRun, activity: Activity): void {
     if (this.run !== run || run.stop.signal.aborted) return;
     const target = targetForUi(run);
-    this.update({
-      view: { kind: "acting", runId: run.id, target, label, stopping: false },
-    });
+    this.update({ view: { kind: "acting", runId: run.id, target, activity } });
   }
 
   private event(run: ActiveRun, event: LoopEvent): void {
-    if (event.type === "planning") this.progress(run, "Planning next steps");
+    if (event.type === "planning") this.progress(run, { kind: "thinking" });
     if (event.type === "usage") this.update({ inputTokens: event.usage.inputTokens });
     if (event.type === "action") {
       run.dispatching = false;
@@ -314,10 +306,8 @@ export class OverlaySession {
   }
 
   private ask(run: ActiveRun): AskUser {
-    return (question, signal, { canAllowApp }) => {
+    return (request, signal) => {
       signal.throwIfAborted();
-      const target = targetForUi(run);
-      if (!target) throw new Error("Approval requires a selected action target.");
       return new Promise<Approval>((resolve, reject) => {
         const id = randomUUID();
         const cleanup = (): void => {
@@ -331,24 +321,15 @@ export class OverlaySession {
         this.approval = {
           id,
           runId: run.id,
-          canAllowApp,
+          oneTimeOnly: request.oneTimeOnly,
           settle: (choice) => {
             cleanup();
-            this.progress(run, choice === "no" ? "Action denied" : "Permission granted");
+            this.progress(run, { kind: "continuing", allowed: choice !== "no" });
             resolve(choice);
           },
         };
         signal.addEventListener("abort", abort, { once: true });
-        this.update({
-          view: {
-            kind: "approval",
-            runId: run.id,
-            target,
-            approvalId: id,
-            question,
-            canAllowApp,
-          },
-        });
+        this.update({ view: { kind: "approval", runId: run.id, approvalId: id, request } });
       });
     };
   }
@@ -381,12 +362,31 @@ function targetForUi(run: ActiveRun): UiTarget | null {
 
 function stoppedMessage(run: ActiveRun): string {
   if (run.uncertain)
-    return "Stopped. An input may or may not have landed. Inspect the app before trying again.";
-  if (run.sent)
-    return "Stopped. Earlier inputs were delivered; their intended outcome may not be verified. Nothing was undone.";
-  return "Stopped. No input was delivered.";
+    return "Stopped. The last step may or may not have happened. Check the app before trying again.";
+  if (run.sent) return "Stopped. Steps already taken weren’t undone.";
+  return "Stopped before doing anything.";
 }
 
+/** The delivery facts a failure must not hide. */
+function failureSuffix(run: ActiveRun): string {
+  if (run.uncertain)
+    return " The last step may or may not have happened; check the app before trying again.";
+  if (run.sent) return " Earlier steps may already have changed the app.";
+  return "";
+}
+
+/** Our own errors are written as sentences; protocol and library details are not shown. */
+const USER_FACING_SENTENCE = /^[A-Z][^\n]*[.!?]$/;
+
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong.";
+  if (error instanceof HelperError) {
+    if (error.failure.source === "transport")
+      return "Kestrel lost contact with the app controller.";
+    if (error.failure.kind === "permission") {
+      return "macOS hasn’t allowed Kestrel to control this app.";
+    }
+    return "The app controller couldn’t complete that step.";
+  }
+  if (error instanceof Error && USER_FACING_SENTENCE.test(error.message)) return error.message;
+  return "Something went wrong.";
 }

@@ -8,9 +8,32 @@ export type Target = {
 /** "app" allows detected changes for this run, not protected or unclear actions. */
 export type Approval = "yes" | "no" | "app";
 
+/** An observed control in plain words: its label and a readable role like "text field". */
+export type ApprovalControl = { label: string | null; role: string };
+
+export type ApprovalStep =
+  | { kind: "click"; control: ApprovalControl }
+  /** `text` is exactly what would be typed. */
+  | { kind: "type"; text: string; control: ApprovalControl | null }
+  /** `key` is the requested combo, like "shift+tab"; presentation names it. */
+  | { kind: "key"; key: string; repeat: number; control: ApprovalControl | null };
+
+/** Why the policy asks: a detected change, a protected setting or terminal, or an unknown effect. */
+export type ApprovalConcern = "submit" | "delete" | "upload" | "security" | "unclear";
+
+/** What the user is asked to approve, as plain data. Element IDs and field values never appear. */
+export type ApprovalRequest = {
+  step: ApprovalStep;
+  app: string;
+  window: string;
+  concern: ApprovalConcern;
+  /** One short sentence from the policy assessment. */
+  reason: string;
+  /** Up to a few nearby labels (names only) that place the control. */
+  where: string[];
+  /** The answer "app" is refused for this request. */
+  oneTimeOnly: boolean;
+};
+
 /** Rejects on Stop; the runner still rejects app-wide answers when remembering is forbidden. */
-export type AskUser = (
-  question: string,
-  signal: AbortSignal,
-  options: { canAllowApp: boolean },
-) => Promise<Approval>;
+export type AskUser = (request: ApprovalRequest, signal: AbortSignal) => Promise<Approval>;

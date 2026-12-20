@@ -3,7 +3,7 @@
 import { createInterface } from "node:readline/promises";
 
 import type { ActionResult, LoopEvent, TaskEnd } from "./agent/models.js";
-import type { Approval, AskUser } from "./runner/runner.js";
+import type { Approval, ApprovalRequest, AskUser } from "./runner/runner.js";
 
 /**
  * Asks on stdin. While a question is open the terminal is in raw mode, so Ctrl-C reaches
@@ -11,22 +11,49 @@ import type { Approval, AskUser } from "./runner/runner.js";
  * An empty answer is no.
  */
 export function terminalAsker(onInterrupt: () => void): AskUser {
-  return async (question, signal, { canAllowApp }): Promise<Approval> => {
+  return async (request, signal): Promise<Approval> => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     rl.on("SIGINT", onInterrupt);
     try {
       for (;;) {
-        const choices = canAllowApp ? " / [a]llow detected changes in this app for this run" : "";
-        const prompt = `  ? ${question} [y]es / [n]o${choices}: `;
+        const choices = request.oneTimeOnly
+          ? ""
+          : " / [a]llow detected changes in this app for this run";
+        const prompt = `  ? ${question(request)} [y]es / [n]o${choices}: `;
         const answer = (await rl.question(prompt, { signal })).trim().toLowerCase();
         if (answer === "y" || answer === "yes") return "yes";
-        if (answer === "a" && canAllowApp) return "app";
+        if (answer === "a" && !request.oneTimeOnly) return "app";
         if (answer === "n" || answer === "no" || answer === "") return "no";
       }
     } finally {
       rl.close();
     }
   };
+}
+
+function question(request: ApprovalRequest): string {
+  const { step } = request;
+  const control = step.control
+    ? ` ${step.control.role}${step.control.label === null ? "" : ` ${quote(step.control.label)}`}`
+    : "";
+  const action =
+    step.kind === "click"
+      ? `Click${control}`
+      : step.kind === "type"
+        ? `Type ${quote(step.text)}${control ? ` into${control}` : ""}`
+        : `Press ${quote(step.key)}${step.repeat > 1 ? ` ×${String(step.repeat)}` : ""}${control ? ` on${control}` : ""}`;
+  const where = request.where.length > 0 ? `\n  Near: ${request.where.map(quote).join(", ")}` : "";
+  const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
+  return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${where}${once}\n `;
+}
+
+/** Escape terminal controls and invisible direction overrides, without altering delivered text. */
+function quote(value: string): string {
+  return JSON.stringify(value).replace(/[\p{Cf}\u2028\u2029]/gu, (char) => {
+    const code = char.codePointAt(0);
+    if (code === undefined) throw new Error("Expected an approval-display character.");
+    return `\\u{${code.toString(16)}}`;
+  });
 }
 
 export function printEvent(event: LoopEvent): void {

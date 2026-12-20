@@ -8,11 +8,13 @@ import {
 
 import type { UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
+import { approvalHeading, concernText, visible } from "./wording.js";
 
 type Decision = Extract<UiView, { kind: "approval" }>;
 type Result = Extract<UiView, { kind: "result" }>;
 
 export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) {
+  const { request } = view;
   const answer = (choice: "yes" | "no" | "app"): void => {
     void send({ type: "approve", runId: view.runId, approvalId: view.approvalId, choice });
   };
@@ -21,11 +23,19 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
       <div className="state-symbol">
         <ShieldCheckIcon size={25} weight="duotone" />
       </div>
-      <h1>May I do this?</h1>
+      <h1>{approvalHeading(request.step)}</h1>
       <p className="target-caption">
-        {view.target.app} <span>·</span> {view.target.title || "Current window"}
+        {visible(request.app)} <span>·</span> {visible(request.window) || "Current window"}
       </p>
-      <div className="decision-question">{view.question}</div>
+      <div className="decision-body">
+        {request.step.kind === "type" && (
+          <blockquote className="decision-text">{visible(request.step.text)}</blockquote>
+        )}
+        {request.where.length > 0 && (
+          <p className="decision-where">{request.where.map(visible).join(" · ")}</p>
+        )}
+        <p className="decision-concern">{concernText(request)}</p>
+      </div>
       <div className="decision-actions">
         <button
           className="secondary-button"
@@ -44,7 +54,7 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
           Allow once
         </button>
       </div>
-      {view.canAllowApp && (
+      {!request.oneTimeOnly && (
         <button
           className="allow-run"
           onClick={() => {
@@ -78,7 +88,7 @@ export function ResultDisplay({ view, send }: { view: Result; send: Send }) {
       <h1>{HEADINGS[view.outcome]}</h1>
       <p className="target-caption">{view.target?.app ?? "Kestrel"}</p>
       <div className="result-message" role="status">
-        {view.message}
+        {visible(view.message)}
       </div>
       <div className="result-actions">
         <button className="primary-button" onClick={() => void send({ type: "new-run" })}>

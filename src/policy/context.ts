@@ -34,11 +34,15 @@ export function describeLocalContext(snapshot: WindowSnapshot, target: SnapshotN
 }
 
 /** Names only: field values are not labels and may contain secrets or arbitrary prose. */
-export function contextText(context: LocalContext): string {
+export function contextNames(context: LocalContext): string[] {
   const names = [...context.ancestors, ...context.nearby]
     .map((node) => node.name ?? "")
     .filter(Boolean);
-  return [...new Set(names)].join("\n");
+  return [...new Set(names)];
+}
+
+export function contextText(context: LocalContext): string {
+  return contextNames(context).join("\n");
 }
 
 export function isTextEntry(node: SnapshotNode): boolean {

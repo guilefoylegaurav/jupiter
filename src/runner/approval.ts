@@ -1,20 +1,63 @@
-/** Approval evidence stays in memory; only bounded, quoted context is shown to the user. */
+/** Approval evidence stays in memory; the user sees bounded labels, never IDs or field values. */
 import type { SnapshotNode, WindowSnapshot } from "../helper/models.js";
-import { contextText, describeLocalContext } from "../policy/context.js";
+import { contextNames, describeLocalContext } from "../policy/context.js";
+import type { Assessment } from "../policy/models.js";
 import type { Action } from "./action.js";
+import type { ApprovalConcern, ApprovalControl, ApprovalRequest, ApprovalStep } from "./models.js";
 
-export function approvalQuestion(options: {
+const MAX_LABEL_CHARS = 80;
+const MAX_WHERE_LABELS = 3;
+
+/** Hush role words in plain language; anything else is just a "control". */
+const ROLE_WORDS = new Map([
+  ["button", "button"],
+  ["menubutton", "menu button"],
+  ["disclosure", "disclosure button"],
+  ["link", "link"],
+  ["checkbox", "checkbox"],
+  ["radio", "radio button"],
+  ["switch", "switch"],
+  ["field", "text field"],
+  ["textarea", "text area"],
+  ["search", "search field"],
+  ["password", "password field"],
+  ["combo", "combo box"],
+  ["popup", "pop-up menu"],
+  ["slider", "slider"],
+  ["stepper", "stepper"],
+  ["menu", "menu"],
+  ["menuitem", "menu item"],
+  ["tab", "tab"],
+  ["row", "row"],
+  ["cell", "cell"],
+  ["heading", "heading"],
+  ["text", "text"],
+  ["image", "image"],
+]);
+
+export function approvalRequest(options: {
   action: Exclude<Action, { tool: "read" }>;
   node: SnapshotNode | null;
   snapshot: WindowSnapshot;
   app: string;
-  reason: string;
+  assessment: Assessment;
   canAllowApp: boolean;
-}): string {
-  const { action, node, snapshot, app, reason, canAllowApp } = options;
-  const context = node ? contextText(describeLocalContext(snapshot, node)) : "";
-  const once = canAllowApp ? "" : "\nOne-time approval only; Allow app cannot bypass this check.";
-  return `${question(action, node)} in ${quote(app)} — ${quote(snapshot.title)}?\n${reason}${context ? `\nContext: ${quote(context.slice(0, 600))}` : ""}${once}`;
+}): ApprovalRequest {
+  const { action, node, snapshot, app, assessment, canAllowApp } = options;
+  return {
+    step: approvalStep(action, node),
+    app,
+    window: snapshot.title,
+    concern: approvalConcern(assessment),
+    reason: assessment.reason,
+    where: node ? whereLabels(snapshot, node) : [],
+    oneTimeOnly: !canAllowApp,
+  };
+}
+
+export function describeControl(node: SnapshotNode): ApprovalControl {
+  const label = node.name === null ? "" : plainLabel(node.name);
+  return { label: label === "" ? null : label, role: ROLE_WORDS.get(node.role) ?? "control" };
 }
 
 /** Ignore geometry/activity churn, but bind approval to content, identity, values, and focus. */
@@ -40,18 +83,44 @@ export function approvalBasis(snapshot: WindowSnapshot): string {
   });
 }
 
-function question(action: Exclude<Action, { tool: "read" }>, node: SnapshotNode | null): string {
-  const item = node ? `${node.role} ${quote(node.name ?? "")} (${node.id ?? "--"})` : "";
-  if (action.tool === "click") return `Click ${item}`;
-  if (action.tool === "type") return `Type ${quote(action.text)}${item ? ` into ${item}` : ""}`;
-  return `Press ${quote(action.combo)}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}${item ? ` on ${item}` : ""}`;
+function approvalStep(
+  action: Exclude<Action, { tool: "read" }>,
+  node: SnapshotNode | null,
+): ApprovalStep {
+  const control = node ? describeControl(node) : null;
+  if (action.tool === "click") {
+    return { kind: "click", control: control ?? { label: null, role: "control" } };
+  }
+  if (action.tool === "type") return { kind: "type", text: action.text, control };
+  return { kind: "key", key: action.combo.trim().toLowerCase(), repeat: action.repeat, control };
 }
 
-/** Escape terminal controls and invisible direction overrides, without altering delivered text. */
-function quote(value: string): string {
-  return JSON.stringify(value).replace(/[\p{Cf}\u2028\u2029]/gu, (char) => {
-    const code = char.codePointAt(0);
-    if (code === undefined) throw new Error("Expected an approval-display character.");
-    return `\\u{${code.toString(16)}}`;
-  });
+function approvalConcern(assessment: Assessment): ApprovalConcern {
+  switch (assessment.kind) {
+    case "change":
+      return assessment.effect;
+    case "always-ask":
+      return "security";
+    case "unclear":
+      return "unclear";
+    case "routine":
+    case "user-step":
+      throw new Error("Only assessments that ask the user have an approval concern.");
+  }
+}
+
+/** Nearby labels that place the control, excluding its own label. */
+function whereLabels(snapshot: WindowSnapshot, node: SnapshotNode): string[] {
+  const own = describeControl(node).label;
+  const labels = contextNames(describeLocalContext(snapshot, node))
+    .map(plainLabel)
+    .filter((label) => label !== "" && label !== own);
+  return [...new Set(labels)].slice(0, MAX_WHERE_LABELS);
+}
+
+/** One line, bounded by characters rather than UTF-16 units. */
+function plainLabel(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length > MAX_LABEL_CHARS ? `${chars.slice(0, MAX_LABEL_CHARS - 1).join("")}…` : flat;
 }

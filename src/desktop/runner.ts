@@ -7,6 +7,7 @@ import type { HelperProcess } from "../helper/process.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { AskUser } from "../runner/models.js";
 import { HelperRunner } from "../runner/runner.js";
+import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
@@ -83,7 +84,7 @@ export class DesktopRunner implements ActionRunner {
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {
     this.candidates.clear();
-    this.progress("discovering", "Finding application windows");
+    this.progress("discovering", { kind: "looking" });
     const inventory = await discoverDesktop(this.options.helper, signal);
     const windows = inventory.windows.map((target) => {
       const ref = randomUUID();
@@ -109,10 +110,9 @@ export class DesktopRunner implements ActionRunner {
     this.active = null;
     this.generation++;
     if (!target) {
-      this.progress("selected", "No window selected");
       return refused("That inventory reference expired or was not listed. Call desktop again.");
     }
-    this.progress("selected", `Selecting ${target.app}`);
+    this.progress("selecting", { kind: "switching", app: target.app });
     await validateTarget(this.options.helper, target, signal);
     const runner = new HelperRunner({
       helper: this.options.helper,
@@ -122,7 +122,7 @@ export class DesktopRunner implements ActionRunner {
       permissions: this.permissions,
       referencePrefix: `w${String(this.generation)}_`,
       onProgress: (progress) => {
-        this.progress(progress.stage, progress.label);
+        this.progress(progress.stage, progress.activity);
       },
     });
     const observation = await runner.initialContext(signal);
@@ -133,7 +133,6 @@ export class DesktopRunner implements ActionRunner {
       );
     }
     this.active = { target, runner, generation: this.generation };
-    this.progress("selected", `Selected ${target.app}`);
     return {
       kind: "observed",
       scope: windowScope(target),
@@ -141,8 +140,8 @@ export class DesktopRunner implements ActionRunner {
     };
   }
 
-  private progress(stage: DesktopProgress["stage"], label: string): void {
-    this.options.onProgress?.({ stage, label, target: this.target });
+  private progress(stage: DesktopProgress["stage"], activity: Activity): void {
+    this.options.onProgress?.({ stage, activity, target: this.target });
   }
 }
 

@@ -23,12 +23,13 @@ import { renderSnapshot } from "../observation/render.js";
 import { assess } from "../policy/assess.js";
 import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
+import type { Activity } from "../ui/models.js";
 import { parseAction, type Action } from "./action.js";
-import { approvalBasis, approvalQuestion } from "./approval.js";
+import { approvalBasis, approvalRequest, describeControl } from "./approval.js";
 import { prepareInput } from "./input.js";
 import type { AskUser, Target } from "./models.js";
 
-export type { Approval, AskUser, Target } from "./models.js";
+export type { Approval, ApprovalRequest, AskUser, Target } from "./models.js";
 
 /** Above this many changed lines, or half the window, the model gets the whole window. */
 const MAX_DIFF_LINES = 40;
@@ -42,7 +43,7 @@ export type RunnerDeps = {
   /** Desktop selections namespace model-visible IDs; the helper still receives native IDs. */
   referencePrefix?: string;
   /** Real execution boundaries, never inferred from animation or model prose. */
-  onProgress?: (progress: { stage: "reading" | "dispatch"; label: string }) => void;
+  onProgress?: (progress: { stage: "reading" | "dispatch"; activity: Activity }) => void;
 };
 
 export class HelperRunner implements ActionRunner {
@@ -89,7 +90,7 @@ export class HelperRunner implements ActionRunner {
     const permission = await this.authorize(action, input, current, signal);
     if (!permission.ok) return refused(`refused: ${permission.message} Nothing was sent.`);
     const node = current.nodes.find((item) => item.id === input.id) ?? null;
-    this.deps.onProgress?.({ stage: "dispatch", label: progressLabel(action, node) });
+    this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
     const result = await this.deps.helper.act({
       pid: this.deps.target.pid,
@@ -122,16 +123,16 @@ export class HelperRunner implements ActionRunner {
     }
     if (decision.kind === "allow") return { ok: true, value: false };
     const node = snapshot.nodes.find((item) => item.id === input.id) ?? null;
-    const prompt = approvalQuestion({
+    const request = approvalRequest({
       action,
       node,
       snapshot,
       app,
-      reason: assessment.reason,
+      assessment,
       canAllowApp: decision.canAllowApp,
     });
     const basis = approvalBasis(snapshot);
-    const answer = await this.deps.ask(prompt, signal, { canAllowApp: decision.canAllowApp });
+    const answer = await this.deps.ask(request, signal);
     signal.throwIfAborted();
     if (answer !== "yes" && answer !== "app") return { ok: false, message: "The user said no." };
     if (answer === "app" && !decision.canAllowApp) {
@@ -219,7 +220,7 @@ export class HelperRunner implements ActionRunner {
 
   private async readWindow(): Promise<WindowSnapshot> {
     const { pid, window } = this.deps.target;
-    this.deps.onProgress?.({ stage: "reading", label: `Reading ${this.deps.target.app}` });
+    this.deps.onProgress?.({ stage: "reading", activity: { kind: "reading" } });
     const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
     this.latest = snapshot;
     return snapshot;
@@ -265,14 +266,15 @@ function nativeInput(input: ActInput, prefix: string): ActInput {
   return { ...input, id: input.id.slice(prefix.length) };
 }
 
-function progressLabel(
+/** Labels only; typed text never reaches the activity display. */
+function dispatchActivity(
   action: Exclude<Action, { tool: "read" }>,
   node: SnapshotNode | null,
-): string {
-  if (action.tool === "type") return "Entering text";
-  if (action.tool === "key") return `Pressing ${action.combo.slice(0, 48)}`;
-  const name = node?.name?.replace(/\s+/g, " ").trim().slice(0, 60);
-  return name ? `Clicking “${name}”` : "Clicking a control";
+): Activity {
+  const label = node ? describeControl(node).label : null;
+  if (action.tool === "type") return { kind: "typing", field: label };
+  if (action.tool === "key") return { kind: "key", key: action.combo.trim().toLowerCase() };
+  return { kind: "clicking", control: label };
 }
 
 function windowText(snapshot: WindowSnapshot): string {
