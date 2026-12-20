@@ -51,8 +51,11 @@ export type ActionResult =
   | { kind: "refused"; text: string }
   /** New information and no input: a fresh read, an answer from the user, a hand-over. */
   | { kind: "observed"; text: string; scope?: string }
-  /** Metadata only: discovery does not establish the outcome of any earlier input. */
-  | { kind: "context"; text: string }
+  /**
+   * Desktop metadata; it does not establish the outcome of any earlier input. `launch` is set
+   * when an app-open request reached macOS (or may have), which is a side effect, not window input.
+   */
+  | { kind: "context"; text: string; launch?: "delivered" | "uncertain" }
   | {
       kind: "sent";
       /** Receipt and what changed, as the model reads it. */

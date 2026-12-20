@@ -10,8 +10,13 @@ import { HelperRunner } from "../runner/runner.js";
 import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
+import { openApp, type OpenedApp } from "./opener.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
-import { DESKTOP_TOOLS, parseDesktopAction } from "./tools.js";
+import { DESKTOP_TOOLS, isDesktopTool, parseDesktopAction } from "./tools.js";
+
+/** How long an opened app gets to show a window, and how often the helper is asked. */
+const OPEN_WINDOW_TIMEOUT_MS = 10_000;
+const OPEN_POLL_MS = 250;
 
 type Options = {
   helper: HelperProcess;
@@ -53,12 +58,13 @@ export class DesktopRunner implements ActionRunner {
   async run(call: ToolCall, signal: AbortSignal): Promise<ActionResult> {
     signal.throwIfAborted();
     try {
-      if (call.name === "desktop" || call.name === "select_window") {
+      if (isDesktopTool(call.name)) {
         const parsed = parseDesktopAction(call);
         if (!parsed.ok) return refused(parsed.message);
-        return parsed.value.tool === "desktop"
-          ? await this.desktop(signal)
-          : await this.select(parsed.value.ref, signal);
+        const action = parsed.value;
+        if (action.tool === "desktop") return await this.desktop(signal);
+        if (action.tool === "select_window") return await this.select(action.ref, signal);
+        return await this.open(action.name, signal);
       }
       const active = this.active;
       if (!active)
@@ -94,6 +100,7 @@ export class DesktopRunner implements ActionRunner {
         app: target.app,
         title: target.title,
         appFrontmost: target.frontmost,
+        minimized: target.minimized,
         wasFocusedAtInput: sameWindow(target, this.options.focus),
         selected: sameWindow(target, this.target),
       };
@@ -111,6 +118,9 @@ export class DesktopRunner implements ActionRunner {
     this.generation++;
     if (!target) {
       return refused("That inventory reference expired or was not listed. Call desktop again.");
+    }
+    if (target.minimized) {
+      return refused("That window is minimized; use open_app to bring the app back, then refresh.");
     }
     this.progress("selecting", { kind: "switching", app: target.app });
     await validateTarget(this.options.helper, target, signal);
@@ -140,9 +150,112 @@ export class DesktopRunner implements ActionRunner {
     };
   }
 
+  /**
+   * Opening leaves the selection alone: it stays bound to a window whose identity is validated
+   * before every input. No replyGeneration bump is needed, because the loop ends the reply after
+   * any non-sent result, so nothing planned before the open runs after it.
+   */
+  private async open(name: string, signal: AbortSignal): Promise<ActionResult> {
+    const visible = [...this.candidates.values()].find(
+      (window) => !window.minimized && window.app.toLowerCase() === name.toLowerCase(),
+    );
+    if (visible) {
+      return refused(`${visible.app} already has an open window; select it from the inventory.`);
+    }
+    // The session treats this stage as dispatch: a Stop or crash from here on is uncertain.
+    this.progress("opening", { kind: "opening", app: name });
+    const result = await openApp(name, signal);
+    switch (result.kind) {
+      case "not_found":
+        return refused(`No installed app named "${name}" was found.`);
+      case "ambiguous": {
+        // Bundle names are desktop metadata, wrapped like the inventory's app names.
+        const names = wrapScreen(JSON.stringify(result.candidates.map((app) => app.name)));
+        return refused(
+          `"${name}" matches several installed apps. Call open_app with an exact name from this list, or ask the user.\n${names}\n`,
+        );
+      }
+      case "failed":
+        return refused(`Could not open ${name}: ${result.reason}.`);
+      case "uncertain":
+        return {
+          kind: "context",
+          launch: "uncertain",
+          text: `macOS may or may not have opened ${name} (${result.reason}). Do not open it again; call desktop to check.`,
+        };
+      case "opened":
+        return await this.afterOpen(result.app, signal);
+    }
+  }
+
+  /** The open was delivered; failing to see its window afterwards must not read as "nothing sent". */
+  private async afterOpen(app: OpenedApp, signal: AbortSignal): Promise<ActionResult> {
+    const uncertain = `Asked macOS to open ${app.name}; no window appeared within ${String(OPEN_WINDOW_TIMEOUT_MS / 1000)} s. Do not open it again; call desktop to check.`;
+    const opened = app.wasRunning
+      ? `Brought ${app.name} (already running) forward (window appeared).`
+      : `Opened ${app.name} (window appeared).`;
+    try {
+      if (!(await waitForWindow(this.options.helper, app.pid, signal))) {
+        return { kind: "context", launch: "delivered", text: uncertain };
+      }
+      const inventory = await this.desktop(signal);
+      return {
+        kind: "context",
+        launch: "delivered",
+        text: `${opened} Select its window before acting.\n${inventory.text}`,
+      };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof HelperError) || error.failure.source !== "helper") throw error;
+      return {
+        kind: "context",
+        launch: "delivered",
+        text: `${opened} The desktop inventory could not be refreshed (${error.failure.kind}); call desktop.`,
+      };
+    }
+  }
+
   private progress(stage: DesktopProgress["stage"], activity: Activity): void {
     this.options.onProgress?.({ stage, activity, target: this.target });
   }
+}
+
+/** Polls window metadata only. True once the app shows a non-minimized window. */
+async function waitForWindow(
+  helper: HelperProcess,
+  pid: number,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const deadline = performance.now() + OPEN_WINDOW_TIMEOUT_MS;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      if ((await helper.windows(pid)).some((window) => !window.minimized)) return true;
+    } catch (error) {
+      // A just-launched app may not answer accessibility queries yet; keep waiting until the deadline.
+      if (!(error instanceof HelperError) || error.failure.source !== "helper") throw error;
+    }
+    signal.throwIfAborted();
+    if (performance.now() >= deadline) return false;
+    await pause(OPEN_POLL_MS, signal);
+  }
+}
+
+/** Resolves after `ms`, or at once on abort; never leaves a timer or listener behind. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener("abort", finish, { once: true });
+  });
 }
 
 function windowScope(target: DesktopWindow): string {

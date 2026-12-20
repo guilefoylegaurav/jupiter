@@ -6,6 +6,8 @@ export type DesktopWindow = Target & {
   appId: string | null;
   title: string;
   frontmost: boolean;
+  /** Listed so the model knows the app has a window; minimized windows cannot be selected. */
+  minimized: boolean;
 };
 
 export type FocusHint = { pid: number; window: number; app: string; title: string };
@@ -16,7 +18,7 @@ export type Inventory = {
 };
 
 export type DesktopProgress = {
-  stage: "discovering" | "selecting" | "reading" | "dispatch";
+  stage: "discovering" | "opening" | "selecting" | "reading" | "dispatch";
   activity: Activity;
   target: DesktopWindow | null;
 };

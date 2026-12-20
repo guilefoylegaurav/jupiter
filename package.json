@@ -6,7 +6,7 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p . && swiftc native/current-window.swift -o dist/current-window && esbuild src/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && vite build",
+    "build": "tsc -p . && swiftc native/current-window.swift -o dist/current-window && swiftc native/open-app.swift -o dist/open-app && esbuild src/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && vite build",
     "typecheck": "tsc -p . --noEmit && tsc -p src/renderer --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",

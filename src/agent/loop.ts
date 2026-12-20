@@ -179,7 +179,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       }
 
       const result = await deps.runner.run(call, deps.signal);
-      if (result.kind === "sent") {
+      if (result.kind === "sent" || (result.kind === "context" && result.launch !== undefined)) {
         sentThisReply = true;
         task.sentAny = true;
       }

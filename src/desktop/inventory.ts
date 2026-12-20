@@ -16,7 +16,6 @@ export async function discoverDesktop(
       // The transport supports one request at a time, so do not parallelize this loop.
       for (const window of await helper.windows(app.pid)) {
         signal.throwIfAborted();
-        if (window.minimized) continue;
         inventory.windows.push({
           pid: app.pid,
           window: window.id,
@@ -24,6 +23,7 @@ export async function discoverDesktop(
           appId: app.id,
           title: window.title,
           frontmost: app.frontmost,
+          minimized: window.minimized,
         });
       }
     } catch (error) {

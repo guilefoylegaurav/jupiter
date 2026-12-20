@@ -239,7 +239,8 @@ export class OverlaySession {
         mode: this.options.mode,
         ask: (request, signal) => this.ask(run)(request, signal),
         onProgress: (progress) => {
-          if (progress.stage === "dispatch") run.dispatching = true;
+          // Opening an app is an external side effect, like input: interruption makes it uncertain.
+          if (progress.stage === "dispatch" || progress.stage === "opening") run.dispatching = true;
           this.progress(run, progress.activity);
         },
       }),
@@ -266,6 +267,8 @@ export class OverlaySession {
           this.event(run, event);
         },
       });
+      // Stop can abort the app opener mid-request; the loop then ends as stopped, not thrown.
+      if (end.status === "stopped") run.uncertain ||= run.dispatching;
       this.update({ view: resultView(run, end) });
     } catch (error) {
       run.uncertain ||= run.dispatching;
@@ -301,6 +304,10 @@ export class OverlaySession {
       if (event.result.kind === "sent") {
         run.sent = true;
         run.uncertain ||= event.result.delivery === "uncertain";
+      }
+      if (event.result.kind === "context" && event.result.launch !== undefined) {
+        run.sent = true;
+        run.uncertain ||= event.result.launch === "uncertain";
       }
     }
   }
