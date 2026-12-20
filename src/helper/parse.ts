@@ -5,7 +5,9 @@
 
 import {
   HelperError,
+  type ActResult,
   type AppInfo,
+  type Expect,
   type Frame,
   type HelperFailure,
   type SnapshotNode,
@@ -90,7 +92,55 @@ function parseNode(item: unknown): SnapshotNode {
     new: bool(node, "new"),
     dup: bool(node, "dup"),
     sig: str(node, "sig"),
+    ctx: strOrNull(node, "ctx"),
   };
+}
+
+/**
+ * An `act` reply. Only an explicit `sent: false` proves nothing went out; any other
+ * failure is uncertain. A sent action stays sent even if its after-read is unreadable.
+ */
+export function parseActReply(reply: Reply): ActResult {
+  if (reply.ok === true) {
+    const performed = typeof reply.performed === "string" ? reply.performed : "sent";
+    return { kind: "sent", performed, ...afterRead(reply) };
+  }
+  const error = asObject(reply.error);
+  const kind = typeof error?.kind === "string" ? error.kind : "unknown";
+  const message = typeof error?.message === "string" ? error.message : "no message";
+  if (reply.ok === false && reply.sent === false) {
+    const reason = kind === "rejected" && typeof error?.reason === "string" ? error.reason : kind;
+    return {
+      kind: "rejected",
+      reason,
+      message,
+      planned: expectOrNull(reply.planned),
+      current: expectOrNull(reply.current),
+    };
+  }
+  return { kind: "uncertain", message: `${kind}: ${message}`, transport: false };
+}
+
+function afterRead(reply: Reply): { after: WindowSnapshot | null; afterError: string | null } {
+  if (reply.after === undefined) {
+    const error = asObject(reply.after_error);
+    const message = typeof error?.message === "string" ? error.message : "no read afterwards";
+    return { after: null, afterError: message };
+  }
+  try {
+    return { after: parseSnapshot(object(reply.after, "after")), afterError: null };
+  } catch (error) {
+    if (!(error instanceof HelperError)) throw error;
+    return { after: null, afterError: error.message };
+  }
+}
+
+function expectOrNull(value: unknown): Expect | null {
+  const sig = asObject(value);
+  if (!sig) return null;
+  const { role, name, ctx } = sig;
+  if (typeof role !== "string" || typeof name !== "string" || typeof ctx !== "string") return null;
+  return { role, name, ctx };
 }
 
 /** The helper sends frames as `[x, y, w, h]`. */

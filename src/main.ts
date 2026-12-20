@@ -1,17 +1,26 @@
 /**
  * Electron entry. The only module that imports "electron"; no window yet.
- * Reads one app's main window through the helper and prints it.
+ * With only an app name, prints that app's main window. With a task, runs the agent on it.
  *
- * Usage: KESTREL_HELPER=/path/to/hush-helper npm start -- [AppName]
+ * Usage: KESTREL_HELPER=/path/to/hush-helper npm start -- [AppName] [task...]
+ * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
+ * KESTREL_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
  */
+
+import { existsSync } from "node:fs";
 
 import { app } from "electron";
 
+import { runTask } from "./agent/loop.js";
 import type { AppInfo, WindowInfo } from "./helper/models.js";
 import { HelperProcess } from "./helper/process.js";
+import { DEFAULT_GEMINI_MODEL, geminiClient } from "./model/gemini.js";
 import { renderSnapshot } from "./observation/render.js";
+import { HelperRunner, type Target } from "./runner/runner.js";
+import { printEnd, printEvent, printResultText, terminalAsker } from "./terminal.js";
 
 const DEFAULT_APP = "Calculator";
+const ENV_FILE = ".env";
 
 app.dock?.hide();
 
@@ -29,22 +38,63 @@ void app
   );
 
 async function run(): Promise<void> {
+  if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
   const binary = process.env.KESTREL_HELPER;
   if (!binary) throw new Error("Set KESTREL_HELPER to the hush-helper binary path");
-  const appName = process.argv[2] ?? DEFAULT_APP;
+  const [appName = DEFAULT_APP, ...words] = process.argv.slice(2);
+  const task = words.join(" ").trim();
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "";
+  if (task !== "" && apiKey === "") {
+    throw new Error(`Set GOOGLE_GENERATIVE_AI_API_KEY (in the environment or ${ENV_FILE})`);
+  }
 
   const helper = new HelperProcess(binary);
   await helper.start();
   try {
     const target = await findApp(helper, appName);
     const window = await findMainWindow(helper, target.pid);
-    const started = performance.now();
-    const snapshot = await helper.read(target.pid, window.id);
-    console.log(renderSnapshot(snapshot));
-    console.log(`read took ${(performance.now() - started).toFixed(0)} ms`);
+    if (task === "") {
+      const started = performance.now();
+      console.log(renderSnapshot(await helper.read(target.pid, window.id)));
+      console.log(`read took ${(performance.now() - started).toFixed(0)} ms`);
+      return;
+    }
+    await runAgent(helper, { pid: target.pid, window: window.id, app: appName }, task, apiKey);
   } finally {
     await helper.stop();
   }
+}
+
+/** Ctrl-C is Stop: nothing more is sent once it is processed. A second Ctrl-C quits. */
+async function runAgent(
+  helper: HelperProcess,
+  target: Target,
+  task: string,
+  apiKey: string,
+): Promise<void> {
+  const stop = new AbortController();
+  const onInterrupt = (): void => {
+    if (stop.signal.aborted) app.exit(130);
+    console.log("\n  ⏹ Stop requested");
+    stop.abort();
+  };
+  process.on("SIGINT", onInterrupt);
+
+  const model = process.env.KESTREL_MODEL ?? DEFAULT_GEMINI_MODEL;
+  // Opt-in, because result texts contain window content.
+  const showResults = process.env.KESTREL_SHOW_RESULTS === "1";
+  console.log(`task: ${task}\napp: ${target.app} · model: ${model}`);
+  const started = performance.now();
+  const end = await runTask(task, {
+    model: geminiClient({ apiKey, model }),
+    runner: new HelperRunner({ helper, target, ask: terminalAsker(onInterrupt) }),
+    signal: stop.signal,
+    onEvent: (event) => {
+      printEvent(event);
+      if (showResults) printResultText(event);
+    },
+  });
+  printEnd(end, performance.now() - started);
 }
 
 /** Exactly one running process with this exact name, or an error. */

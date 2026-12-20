@@ -30,6 +30,8 @@ export function replyMessages(
       toolCallId: call.id,
       toolName: call.name,
       input: call.input,
+      // Gemini needs a replayed call's thought signature back unchanged.
+      ...(call.replay === undefined ? {} : { providerOptions: call.replay }),
     });
   }
   if (content.length === 0) return [];

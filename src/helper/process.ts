@@ -3,6 +3,8 @@ import { createInterface } from "node:readline";
 
 import {
   HelperError,
+  type ActRequest,
+  type ActResult,
   type AppInfo,
   type HelperFailure,
   type WindowInfo,
@@ -11,6 +13,7 @@ import {
 import {
   asObject,
   failureOf,
+  parseActReply,
   parseApps,
   parsePing,
   parseSnapshot,
@@ -23,6 +26,8 @@ const TIMEOUT_MS = {
   ping: 10_000,
   list: 10_000,
   read: 20_000,
+  /** Validation read + perform + settle (up to 3 s) + the read afterwards. */
+  act: 25_000,
   quit: 1_000,
 } as const;
 
@@ -60,20 +65,23 @@ export class HelperProcess {
     const child = spawn(this.binaryPath, [], { stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
 
+    // After a restart, the old process's late output and exit must not touch the new one.
+    const current = (): boolean => this.child === child;
     createInterface({ input: child.stdout }).on("line", (line) => {
-      this.onLine(line);
+      if (current()) this.onLine(line);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       process.stderr.write(`[helper] ${chunk.toString()}`);
     });
     child.on("error", (error) => {
-      this.failPending("exited", `helper process error: ${error.message}`);
+      if (current()) this.failPending("exited", `helper process error: ${error.message}`);
     });
     child.stdin.on("error", (error) => {
-      this.failPending("exited", `helper stdin closed: ${error.message}`);
+      if (current()) this.failPending("exited", `helper stdin closed: ${error.message}`);
     });
     child.on("exit", (code, signal) => {
-      if (this.child === child) this.child = null;
+      if (!current()) return;
+      this.child = null;
       this.failPending("exited", `helper exited (code ${String(code)}, signal ${String(signal)})`);
     });
 
@@ -90,11 +98,21 @@ export class HelperProcess {
       // Escalation below handles a helper that did not acknowledge quit.
       console.warn(`helper did not acknowledge quit: ${describe(error)}`);
     }
-    if (await waitForExit(child, EXIT_GRACE_MS)) return;
-    // SIGTERM lets the helper release Hush's off-screen window lane.
-    child.kill("SIGTERM");
-    if (await waitForExit(child, EXIT_GRACE_MS)) return;
-    child.kill("SIGKILL");
+    if (!(await waitForExit(child, EXIT_GRACE_MS))) {
+      // SIGTERM lets the helper release Hush's off-screen window lane.
+      child.kill("SIGTERM");
+      if (!(await waitForExit(child, EXIT_GRACE_MS))) child.kill("SIGKILL");
+    }
+    if (this.child === child) this.child = null;
+  }
+
+  /**
+   * Replaces a helper in an unknown state (after an `act` timed out). The new process has
+   * a new session, so IDs from earlier reads are refused until the window is read again.
+   */
+  async restart(): Promise<void> {
+    await this.stop();
+    await this.start();
   }
 
   async apps(query?: string): Promise<AppInfo[]> {
@@ -110,11 +128,48 @@ export class HelperProcess {
     return parseSnapshot(await this.request({ cmd: "read", pid, window }, TIMEOUT_MS.read));
   }
 
-  private request(body: Record<string, unknown>, timeoutMs: number): Promise<Reply> {
+  /**
+   * Sends one input, once. Once the request is written, any failure to get a clear
+   * answer (timeout, exit, garbled reply) is `uncertain`, never `rejected`.
+   */
+  async act(request: ActRequest): Promise<ActResult> {
+    const { input, ...where } = request;
+    // The helper reads `"expect": null` as a malformed expect, so an untargeted type omits it.
+    const fields =
+      input.op === "type" && input.id === null ? { op: input.op, text: input.text } : input;
+    const body = { cmd: "act", ...where, ...fields, observe: true };
+    let reply: Reply;
+    try {
+      reply = await this.exchange(body, TIMEOUT_MS.act);
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      const { kind, message } = error.failure;
+      if (kind === "not_running") {
+        return { kind: "rejected", reason: kind, message, planned: null, current: null };
+      }
+      return { kind: "uncertain", message, transport: true };
+    }
+    return parseActReply(reply);
+  }
+
+  /** A request whose `ok: false` reply is an error. */
+  private async request(body: Record<string, unknown>, timeoutMs: number): Promise<Reply> {
+    const reply = await this.exchange(body, timeoutMs);
+    const failure = failureOf(reply);
+    if (failure) throw new HelperError(failure);
+    return reply;
+  }
+
+  /** Writes one request and resolves with its tagged reply, whatever its `ok`. */
+  private exchange(body: Record<string, unknown>, timeoutMs: number): Promise<Reply> {
     const child = this.child;
     if (!child) {
       return Promise.reject(
-        new HelperError({ source: "transport", kind: "exited", message: "helper is not running" }),
+        new HelperError({
+          source: "transport",
+          kind: "not_running",
+          message: "helper is not running",
+        }),
       );
     }
     if (this.pending) {
@@ -167,8 +222,7 @@ export class HelperProcess {
       console.warn(`dropped a late helper reply (tag ${JSON.stringify(reply.tag)})`);
       return;
     }
-    const failure = failureOf(reply);
-    this.settle(pending, failure ? { ok: false, failure } : { ok: true, reply });
+    this.settle(pending, { ok: true, reply });
   }
 
   private settle(pending: Pending, result: Settled): void {

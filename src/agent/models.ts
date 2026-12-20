@@ -1,6 +1,6 @@
 /** Contracts between the agent loop, the model client, and the action runner. No I/O here. */
 
-import type { ModelMessage } from "ai";
+import type { JSONSchema7, ModelMessage, ProviderMetadata } from "ai";
 
 export type ToolCall = {
   id: string;
@@ -8,13 +8,26 @@ export type ToolCall = {
   input: unknown;
   /** Set by the model client when the call failed its JSON schema or named no known tool. */
   invalid?: string;
+  /**
+   * Provider data that must go back unchanged with this call in later requests (Gemini's
+   * thought signature). Opaque: only the model client and the history builder touch it.
+   */
+  replay?: ProviderMetadata;
+};
+
+/** Token counts for one request; null where the provider did not report them. */
+export type Usage = {
+  inputTokens: number | null;
+  /** Input tokens served from the provider's cache. */
+  cachedTokens: number | null;
+  outputTokens: number | null;
 };
 
 export type ToolSpec = {
   name: string;
   description: string;
   /** JSON Schema of the arguments. */
-  parameters: Record<string, unknown>;
+  parameters: JSONSchema7;
 };
 
 export type ModelRequest = { system: string; messages: ModelMessage[]; tools: ToolSpec[] };
@@ -23,6 +36,8 @@ export type ModelRequest = { system: string; messages: ModelMessage[]; tools: To
 export type ModelEvent =
   | { type: "text"; text: string }
   | { type: "call"; call: ToolCall }
+  /** Sent once the provider reports counts, usually at the end of the reply. */
+  | { type: "usage"; usage: Usage }
   /** The reply failed or broke off; the loop decides whether to retry. */
   | { type: "error"; message: string };
 
@@ -73,4 +88,6 @@ export type TaskEnd =
 export type LoopEvent =
   | { type: "first_call"; turn: number; ms: number }
   | { type: "reply"; turn: number; ms: number }
+  /** `turn` is the turn count when the request was made; a salvage request repeats the last one. */
+  | { type: "usage"; turn: number; usage: Usage }
   | { type: "action"; call: ToolCall; result: ActionResult };

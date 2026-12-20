@@ -3,9 +3,14 @@
  * The action runner parses the other tools' arguments.
  */
 
+import type { JSONSchema7 } from "ai";
+
 import type { DoneOutcome, ToolCall, ToolSpec } from "./models.js";
 
-const ITEM_ID = { type: "string", description: "An item ID from the latest window text, like e12" };
+const ITEM_ID: JSONSchema7 = {
+  type: "string",
+  description: "An item ID from the latest window text, like e12",
+};
 
 const CLICK: ToolSpec = {
   name: "click",
@@ -65,7 +70,7 @@ const DONE: ToolSpec = {
   parameters: {
     type: "object",
     properties: {
-      outcome: { type: "string", enum: OUTCOMES },
+      outcome: { type: "string", enum: [...OUTCOMES] },
       summary: { type: "string", description: "Your answer for the user" },
     },
     required: ["outcome", "summary"],

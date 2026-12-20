@@ -1,0 +1,72 @@
+/** The terminal stands in for the UI: approval questions and run progress. No Electron here. */
+
+import { createInterface } from "node:readline/promises";
+
+import type { ActionResult, LoopEvent, TaskEnd } from "./agent/models.js";
+import type { Approval, AskUser } from "./runner/runner.js";
+
+/**
+ * Asks on stdin. While a question is open the terminal is in raw mode, so Ctrl-C reaches
+ * readline rather than the process: `onInterrupt` is the same Stop as the process handler.
+ * An empty answer is no.
+ */
+export function terminalAsker(onInterrupt: () => void): AskUser {
+  return async (question: string, signal: AbortSignal): Promise<Approval> => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    rl.on("SIGINT", onInterrupt);
+    try {
+      for (;;) {
+        const prompt = `  ? ${question} [y]es / [n]o / [a]llow this app for this run: `;
+        const answer = (await rl.question(prompt, { signal })).trim().toLowerCase();
+        if (answer === "y" || answer === "yes") return "yes";
+        if (answer === "a") return "app";
+        if (answer === "n" || answer === "no" || answer === "") return "no";
+      }
+    } finally {
+      rl.close();
+    }
+  };
+}
+
+export function printEvent(event: LoopEvent): void {
+  if (event.type === "first_call") console.log(`  first call after ${ms(event.ms)}`);
+  else if (event.type === "reply")
+    console.log(`  reply ${String(event.turn)} took ${ms(event.ms)}`);
+  else if (event.type === "usage") {
+    const { inputTokens, cachedTokens, outputTokens } = event.usage;
+    console.log(
+      `  tokens: in ${String(inputTokens ?? "?")} (cached ${String(cachedTokens ?? "?")}), out ${String(outputTokens ?? "?")}`,
+    );
+  } else {
+    console.log(
+      `  ${event.call.name} ${JSON.stringify(event.call.input)} → ${outcome(event.result)}`,
+    );
+  }
+}
+
+/** What the model was told about an action, window text included; opt-in for that reason. */
+export function printResultText(event: LoopEvent): void {
+  if (event.type !== "action") return;
+  console.log(`    ${event.result.text.replaceAll("\n", "\n    ")}`);
+}
+
+export function printEnd(end: TaskEnd, totalMs: number): void {
+  const turns = `${String(end.turns)} turn(s), ${ms(totalMs)}`;
+  if (end.status === "done") {
+    const reason = end.reason === undefined ? "" : ` (${end.reason})`;
+    console.log(`\n${end.outcome}${reason}: ${end.summary}\n${turns}`);
+  } else if (end.status === "failed") console.log(`\nfailed: ${end.reason}\n${turns}`);
+  else console.log(`\nstopped\n${turns}`);
+}
+
+/** One line per action; refusals show their reason, never window text. */
+function outcome(result: ActionResult): string {
+  if (result.kind === "refused") return result.text.split("\n", 1)[0] ?? "refused";
+  if (result.kind === "observed") return "read the window";
+  const opened = result.opened === null ? "" : `, opened ${result.opened}`;
+  return `${result.delivery}, effect ${result.effect}${opened}`;
+}
+
+function ms(value: number): string {
+  return `${String(Math.round(value))} ms`;
+}

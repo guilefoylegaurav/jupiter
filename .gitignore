@@ -4,3 +4,6 @@ dist/
 
 # Steering documents stay local (user policy).
 *.md
+
+# Local secrets (API keys).
+.env

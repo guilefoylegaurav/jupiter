@@ -8,7 +8,8 @@ export function renderSnapshot(snapshot: WindowSnapshot): string {
   return [header, ...lines].join("\n");
 }
 
-function renderNode(node: SnapshotNode): string {
+/** One item as a line, the same in a full window and in a diff. */
+export function renderNode(node: SnapshotNode): string {
   const parts = [node.id ?? "--", node.role];
   if (node.name) parts.push(JSON.stringify(node.name));
   if (node.value !== null && node.value !== "") parts.push(`= ${JSON.stringify(node.value)}`);

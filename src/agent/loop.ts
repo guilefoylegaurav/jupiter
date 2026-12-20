@@ -146,6 +146,11 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         reply.text += event.text;
         continue;
       }
+      if (event.type === "usage") {
+        // Arrives after the last call, so a reply cut short never reports it.
+        deps.onEvent({ type: "usage", turn: task.turns, usage: event.usage });
+        continue;
+      }
       if (event.type === "error") {
         reply.interrupted = event.message;
         break;
@@ -202,7 +207,7 @@ function endsReply(result: ActionResult): boolean {
 function afterResult(task: Task, call: ToolCall, result: ActionResult): string | null {
   if (result.kind === "observed") task.unseen = [];
   if (result.kind === "sent" && (result.delivery === "uncertain" || result.effect !== "changed")) {
-    task.unseen.push(firstLine(result.text));
+    task.unseen.push(firstLine(result.text).replace(/\.$/, "")); // the refusal adds its own
   }
   const verdict = recordGuards(task.guards, call, result);
   task.guards = verdict.guards;
@@ -250,6 +255,8 @@ async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<Task
   const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: DONE_ONLY };
   for await (const event of deps.model.stream(request, deps.signal)) {
     if (event.type === "error") return failed;
+    if (event.type === "usage")
+      deps.onEvent({ type: "usage", turn: task.turns, usage: event.usage });
     if (event.type !== "call" || event.call.name !== "done") continue;
     const done = parseDone(event.call);
     if (!done.ok) return failed;
