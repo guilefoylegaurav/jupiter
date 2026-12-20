@@ -1,7 +1,7 @@
 /**
  * The action runner for one window through the helper. It owns that window's snapshots:
  * `latest` (the newest read) and `planned` (what the current reply was planned from, the
- * source of every `expect`). It asks the user before input and never resends anything.
+ * source of every `expect`). It assesses input, applies permissions, and never resends it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -14,31 +14,37 @@ import {
   type ActInput,
   type ActResult,
   type Expect,
-  type SnapshotNode,
   type WindowSnapshot,
 } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
 import { diffSnapshots, openedBy, renderChanges } from "../observation/diff.js";
 import { renderSnapshot } from "../observation/render.js";
+import { assess } from "../policy/assess.js";
 import { decide } from "../policy/decide.js";
+import type { PermissionMode } from "../policy/models.js";
 import { parseAction, type Action } from "./action.js";
+import { approvalBasis, approvalQuestion } from "./approval.js";
+import { prepareInput } from "./input.js";
+import type { AskUser } from "./models.js";
+
+export type { Approval, AskUser } from "./models.js";
 
 /** Above this many changed lines, or half the window, the model gets the whole window. */
 const MAX_DIFF_LINES = 40;
 
 export type Target = { pid: number; window: number; app: string };
 
-/** "app" means: allow this app for the rest of the run. */
-export type Approval = "yes" | "no" | "app";
-/** Rejects when `signal` aborts (Stop), so a pending question ends the run. */
-export type AskUser = (question: string, signal: AbortSignal) => Promise<Approval>;
-
-export type RunnerDeps = { helper: HelperProcess; target: Target; ask: AskUser };
+export type RunnerDeps = {
+  helper: HelperProcess;
+  target: Target;
+  ask: AskUser;
+  mode?: PermissionMode;
+};
 
 export class HelperRunner implements ActionRunner {
   private latest: WindowSnapshot | null = null;
   private planned: WindowSnapshot | null = null;
-  private readonly allowedForRun = new Set<string>();
+  private allowChangesForRun = false;
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -55,34 +61,78 @@ export class HelperRunner implements ActionRunner {
   async run(call: ToolCall, signal: AbortSignal): Promise<ActionResult> {
     const parsed = parseAction(call);
     if (!parsed.ok) return refused(`error: ${parsed.message}`);
+    signal.throwIfAborted();
     const action = parsed.value;
     if (action.tool === "read") return this.read();
 
     const planned = this.planned;
     if (planned === null) throw new Error("run() before initialWindow()");
-    const target = action.tool === "key" ? null : findTarget(planned, action.id);
-    if (target !== null && !target.ok)
-      return refused(`refused: ${target.message} Nothing was sent.`);
-    const node = target?.value ?? null;
-
-    let waitedForUser = false;
-    const { app } = this.deps.target;
-    if (decide(app, this.allowedForRun) === "ask") {
-      const answer = await this.deps.ask(`${question(action, node)} in ${app}?`, signal);
-      if (answer === "no") return refused("refused: the user said no. Nothing was sent.");
-      if (answer === "app") this.allowedForRun.add(app);
-      waitedForUser = true;
-    }
-    if (signal.aborted) return refused("skipped: the user stopped the run. Nothing was sent.");
-
+    const latest = this.latest ?? planned;
+    const current = await this.readWindow();
+    signal.throwIfAborted();
+    const prepared = prepareInput(action, { planned, latest, current });
+    if (!prepared.ok)
+      return refused(`refused: ${prepared.message} Nothing was sent.\n${windowText(current)}`);
+    const input = prepared.value;
+    const permission = await this.authorize(action, input, current, signal);
+    if (!permission.ok) return refused(`refused: ${permission.message} Nothing was sent.`);
+    signal.throwIfAborted();
     const result = await this.deps.helper.act({
       pid: this.deps.target.pid,
       window: this.deps.target.window,
       session: planned.session,
       nonce: randomUUID(),
-      input: actInput(action, node),
+      input,
     });
-    return this.interpret(action, result, waitedForUser);
+    return this.interpret(action, result, permission.value);
+  }
+
+  /** Approval is tied to observed semantic contents, not just the control's label. */
+  private async authorize(
+    action: Exclude<Action, { tool: "read" }>,
+    input: ActInput,
+    snapshot: WindowSnapshot,
+    signal: AbortSignal,
+  ): Promise<Parsed<boolean>> {
+    const { app } = this.deps.target;
+    const assessment = assess(input, snapshot, app);
+    const decision = decide(assessment, {
+      mode: this.deps.mode ?? "ask",
+      allowChangesForRun: this.allowChangesForRun,
+    });
+    if (decision.kind === "handover") {
+      return {
+        ok: false,
+        message: `${assessment.reason} Hand this step to the user; do not try another route.`,
+      };
+    }
+    if (decision.kind === "allow") return { ok: true, value: false };
+    const node = snapshot.nodes.find((item) => item.id === input.id) ?? null;
+    const prompt = approvalQuestion({
+      action,
+      node,
+      snapshot,
+      app,
+      reason: assessment.reason,
+      canAllowApp: decision.canAllowApp,
+    });
+    const basis = approvalBasis(snapshot);
+    const answer = await this.deps.ask(prompt, signal, { canAllowApp: decision.canAllowApp });
+    signal.throwIfAborted();
+    if (answer !== "yes" && answer !== "app") return { ok: false, message: "The user said no." };
+    if (answer === "app" && !decision.canAllowApp) {
+      return { ok: false, message: "This action requires explicit one-time approval." };
+    }
+    const current = await this.readWindow();
+    signal.throwIfAborted();
+    if (approvalBasis(current) !== basis) {
+      return {
+        ok: false,
+        message: `The window or approval context changed while waiting. Read and replan.\n${windowText(current)}\n`,
+      };
+    }
+    if (answer === "app" && decision.canAllowApp) this.allowChangesForRun = true;
+    return { ok: true, value: true };
   }
 
   private async interpret(
@@ -153,6 +203,9 @@ export class HelperRunner implements ActionRunner {
   private async readWindow(): Promise<WindowSnapshot> {
     const { pid, window } = this.deps.target;
     const snapshot = await this.deps.helper.read(pid, window);
+    if (snapshot.pid !== pid || snapshot.window !== window) {
+      throw new Error("The helper returned a different target window.");
+    }
     this.latest = snapshot;
     return snapshot;
   }
@@ -169,45 +222,8 @@ export class HelperRunner implements ActionRunner {
   }
 }
 
-function findTarget(snapshot: WindowSnapshot, id: string | null): Parsed<SnapshotNode> | null {
-  if (id === null) return null;
-  const node = snapshot.nodes.find((n) => n.id === id);
-  if (node === undefined)
-    return { ok: false, message: `${id} is not in the window you planned from.` };
-  if (node.ctx === null) return { ok: false, message: `${id} cannot be checked before acting.` };
-  return { ok: true, value: node };
-}
-
-/** The helper input; `node` is the planned item for click and targeted type. */
-function actInput(action: Exclude<Action, { tool: "read" }>, node: SnapshotNode | null): ActInput {
-  if (action.tool === "key") return { op: "key", combo: action.combo, repeat: action.repeat };
-  if (node === null || action.id === null) {
-    if (action.tool === "click") throw new Error("click without a target");
-    return { op: "type", text: action.text, id: null, expect: null };
-  }
-  const expect: Expect = { role: node.role, name: node.name ?? "", ctx: node.ctx ?? "" };
-  if (action.tool === "click") return { op: clickOp(node), id: action.id, expect };
-  return { op: "type", text: action.text, id: action.id, expect };
-}
-
-/**
- * Sleight's measured rule (engine/Sources/HushDriver/HushSteps.swift): the item's own press when
- * it lists one; a Chromium button scrolled out of the page ignores press, so the helper's
- * `click` (focus, then Space); otherwise one validated pointer click. Not Hush's own routing:
- * for a chat row it chose Select, which reported success while the page saw nothing (0/10).
- */
-function clickOp(node: SnapshotNode): "press" | "click" | "click_point" {
-  if (!node.actions.includes("press")) return "click_point";
-  return node.role === "button" && node.states.includes("scrolled") ? "click" : "press";
-}
-
-/** For the user, in the terminal: names from the screen help them decide. */
-function question(action: Exclude<Action, { tool: "read" }>, node: SnapshotNode | null): string {
-  const item = node ? `${node.role} ${JSON.stringify(node.name ?? "")} (${node.id ?? "--"})` : "";
-  if (action.tool === "click") return `Click ${item}`;
-  if (action.tool === "type")
-    return `Type ${JSON.stringify(action.text)}${item ? ` into ${item}` : ""}`;
-  return `Press ${action.combo}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}`;
+function windowText(snapshot: WindowSnapshot): string {
+  return `The window now:\n${wrapScreen(renderSnapshot(snapshot))}`;
 }
 
 /** For the model: IDs only; screen text reaches it only inside screen boundaries. */

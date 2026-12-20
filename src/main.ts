@@ -5,6 +5,7 @@
  * Usage: KESTREL_HELPER=/path/to/hush-helper npm start -- [AppName] [task...]
  * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
  * KESTREL_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
+ * KESTREL_APPROVAL_MODE=auto permits detected changes; default ask permits routine input.
  */
 
 import { existsSync } from "node:fs";
@@ -16,6 +17,7 @@ import type { AppInfo, WindowInfo } from "./helper/models.js";
 import { HelperProcess } from "./helper/process.js";
 import { DEFAULT_GEMINI_MODEL, geminiClient } from "./model/gemini.js";
 import { renderSnapshot } from "./observation/render.js";
+import { parsePermissionMode } from "./policy/decide.js";
 import { HelperRunner, type Target } from "./runner/runner.js";
 import { printEnd, printEvent, printResultText, terminalAsker } from "./terminal.js";
 
@@ -87,7 +89,12 @@ async function runAgent(
   const started = performance.now();
   const end = await runTask(task, {
     model: geminiClient({ apiKey, model }),
-    runner: new HelperRunner({ helper, target, ask: terminalAsker(onInterrupt) }),
+    runner: new HelperRunner({
+      helper,
+      target,
+      ask: terminalAsker(onInterrupt),
+      mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
+    }),
     signal: stop.signal,
     onEvent: (event) => {
       printEvent(event);

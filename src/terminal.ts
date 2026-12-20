@@ -11,15 +11,16 @@ import type { Approval, AskUser } from "./runner/runner.js";
  * An empty answer is no.
  */
 export function terminalAsker(onInterrupt: () => void): AskUser {
-  return async (question: string, signal: AbortSignal): Promise<Approval> => {
+  return async (question, signal, { canAllowApp }): Promise<Approval> => {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     rl.on("SIGINT", onInterrupt);
     try {
       for (;;) {
-        const prompt = `  ? ${question} [y]es / [n]o / [a]llow this app for this run: `;
+        const choices = canAllowApp ? " / [a]llow detected changes in this app for this run" : "";
+        const prompt = `  ? ${question} [y]es / [n]o${choices}: `;
         const answer = (await rl.question(prompt, { signal })).trim().toLowerCase();
         if (answer === "y" || answer === "yes") return "yes";
-        if (answer === "a") return "app";
+        if (answer === "a" && canAllowApp) return "app";
         if (answer === "n" || answer === "no" || answer === "") return "no";
       }
     } finally {

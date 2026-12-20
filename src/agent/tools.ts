@@ -26,7 +26,7 @@ const CLICK: ToolSpec = {
 const TYPE: ToolSpec = {
   name: "type",
   description:
-    "Type text. With id, into that field; without id, into the focused item. It may replace the field's existing text.",
+    "Type plain single-line text. With id, into that field; without id, into the uniquely observed focused field. It may replace existing text. Multiline/control-character typing is the user's step with this helper.",
   parameters: {
     type: "object",
     properties: { text: { type: "string" }, id: ITEM_ID },
@@ -38,7 +38,7 @@ const TYPE: ToolSpec = {
 const KEY: ToolSpec = {
   name: "key",
   description:
-    'Press a key or key combination, such as "return", "escape", "tab", "cmd+a" or "shift+tab".',
+    "Move focus/caret with tab, shift+tab, arrows, home, end, pageup or pagedown. Enter/return/space may activate an observed focused button through a guarded click. Raw field submission and other shortcuts are unsupported; click their observed control instead.",
   parameters: {
     type: "object",
     properties: {
@@ -47,7 +47,7 @@ const KEY: ToolSpec = {
         type: "integer",
         minimum: 1,
         maximum: 20,
-        description: "How many times; default 1",
+        description: "Navigation repetitions; default 1. Activations must be 1.",
       },
     },
     required: ["combo"],
