@@ -7,3 +7,4 @@ dist/
 
 # Local secrets (API keys).
 .env
+.playwright-mcp/

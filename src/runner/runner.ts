@@ -14,6 +14,7 @@ import {
   type ActInput,
   type ActResult,
   type Expect,
+  type SnapshotNode,
   type WindowSnapshot,
 } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
@@ -39,6 +40,8 @@ export type RunnerDeps = {
   target: Target;
   ask: AskUser;
   mode?: PermissionMode;
+  /** Real execution boundaries, never inferred from animation or model prose. */
+  onProgress?: (progress: { stage: "reading" | "dispatch"; label: string }) => void;
 };
 
 export class HelperRunner implements ActionRunner {
@@ -76,6 +79,8 @@ export class HelperRunner implements ActionRunner {
     const input = prepared.value;
     const permission = await this.authorize(action, input, current, signal);
     if (!permission.ok) return refused(`refused: ${permission.message} Nothing was sent.`);
+    const node = current.nodes.find((item) => item.id === input.id) ?? null;
+    this.deps.onProgress?.({ stage: "dispatch", label: progressLabel(action, node) });
     signal.throwIfAborted();
     const result = await this.deps.helper.act({
       pid: this.deps.target.pid,
@@ -202,6 +207,7 @@ export class HelperRunner implements ActionRunner {
 
   private async readWindow(): Promise<WindowSnapshot> {
     const { pid, window } = this.deps.target;
+    this.deps.onProgress?.({ stage: "reading", label: `Reading ${this.deps.target.app}` });
     const snapshot = await this.deps.helper.read(pid, window);
     if (snapshot.pid !== pid || snapshot.window !== window) {
       throw new Error("The helper returned a different target window.");
@@ -220,6 +226,16 @@ export class HelperRunner implements ActionRunner {
       return ` The helper could not be restarted (${error.message}); further actions will fail.`;
     }
   }
+}
+
+function progressLabel(
+  action: Exclude<Action, { tool: "read" }>,
+  node: SnapshotNode | null,
+): string {
+  if (action.tool === "type") return "Entering text";
+  if (action.tool === "key") return `Pressing ${action.combo.slice(0, 48)}`;
+  const name = node?.name?.replace(/\s+/g, " ").trim().slice(0, 60);
+  return name ? `Clicking “${name}”` : "Clicking a control";
 }
 
 function windowText(snapshot: WindowSnapshot): string {

@@ -86,6 +86,7 @@ export type TaskEnd =
   | { status: "failed"; reason: string; turns: number };
 
 export type LoopEvent =
+  | { type: "planning"; turn: number }
   | { type: "first_call"; turn: number; ms: number }
   | { type: "reply"; turn: number; ms: number }
   /** `turn` is the turn count when the request was made; a salvage request repeats the last one. */

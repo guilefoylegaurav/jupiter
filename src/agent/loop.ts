@@ -140,6 +140,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
   const started = performance.now();
   let sentThisReply = false;
 
+  deps.onEvent({ type: "planning", turn: task.turns });
   try {
     for await (const event of deps.model.stream(request, signal)) {
       if (event.type === "text") {
@@ -253,6 +254,7 @@ async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<Task
     ),
   );
   const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: DONE_ONLY };
+  deps.onEvent({ type: "planning", turn: task.turns });
   for await (const event of deps.model.stream(request, deps.signal)) {
     if (event.type === "error") return failed;
     if (event.type === "usage")

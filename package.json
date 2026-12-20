@@ -6,24 +6,34 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p .",
-    "typecheck": "tsc -p . --noEmit",
+    "build": "tsc -p . && swiftc native/current-window.swift -o dist/current-window && esbuild src/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs && vite build",
+    "typecheck": "tsc -p . --noEmit && tsc -p src/renderer --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "ui": "npm run build && electron . --ui"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.8.2",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "prettier": "^3.10.3",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.146",
-    "ai": "^7.1.15"
+    "@phosphor-icons/react": "^2.1.10",
+    "ai": "^7.1.15",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

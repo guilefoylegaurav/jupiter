@@ -1,6 +1,6 @@
 /**
- * Electron entry. The only module that imports "electron"; no window yet.
- * With only an app name, prints that app's main window. With a task, runs the agent on it.
+ * Electron entry. No arguments (or --ui) opens the persistent overlay.
+ * With only an app name, prints its main window. With a task, runs the terminal agent.
  *
  * Usage: KESTREL_HELPER=/path/to/hush-helper npm start -- [AppName] [task...]
  * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
@@ -17,6 +17,7 @@ import type { AppInfo, WindowInfo } from "./helper/models.js";
 import { HelperProcess } from "./helper/process.js";
 import { DEFAULT_GEMINI_MODEL, geminiClient } from "./model/gemini.js";
 import { renderSnapshot } from "./observation/render.js";
+import { startOverlay } from "./overlay/window.js";
 import { parsePermissionMode } from "./policy/decide.js";
 import { HelperRunner, type Target } from "./runner/runner.js";
 import { printEnd, printEvent, printResultText, terminalAsker } from "./terminal.js";
@@ -28,19 +29,21 @@ app.dock?.hide();
 
 void app
   .whenReady()
-  .then(run)
-  .then(
-    () => {
+  .then(async () => {
+    if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+    const args = process.argv.slice(2).filter((arg) => !arg.startsWith("--remote-debugging-"));
+    if (args.length === 0 || args[0] === "--ui") await startOverlay();
+    else {
+      await run();
       app.exit(0);
-    },
-    (error: unknown) => {
-      console.error(error instanceof Error ? error.message : String(error));
-      app.exit(1);
-    },
-  );
+    }
+  })
+  .catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    app.exit(1);
+  });
 
 async function run(): Promise<void> {
-  if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
   const binary = process.env.KESTREL_HELPER;
   if (!binary) throw new Error("Set KESTREL_HELPER to the hush-helper binary path");
   const [appName = DEFAULT_APP, ...words] = process.argv.slice(2);

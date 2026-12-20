@@ -38,7 +38,7 @@ export function printEvent(event: LoopEvent): void {
     console.log(
       `  tokens: in ${String(inputTokens ?? "?")} (cached ${String(cachedTokens ?? "?")}), out ${String(outputTokens ?? "?")}`,
     );
-  } else {
+  } else if (event.type === "action") {
     console.log(
       `  ${event.call.name} ${JSON.stringify(event.call.input)} → ${outcome(event.result)}`,
     );
