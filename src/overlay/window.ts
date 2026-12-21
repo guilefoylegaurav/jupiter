@@ -75,7 +75,7 @@ export async function startOverlay(): Promise<void> {
     mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
     onChange: (state) => {
       if (!window.isDestroyed()) {
-        if (state.view.kind === "rest") window.setFocusable(false);
+        if (state.view.kind !== "input") releaseKeyboard(window);
         window.webContents.send(UI_CHANNELS.state, state);
       }
     },
@@ -85,6 +85,17 @@ export async function startOverlay(): Promise<void> {
   registerLifecycle(window, session);
   await window.loadFile(rendererPath);
   window.showInactive();
+}
+
+/**
+ * Only the composer may hold the keyboard. A panel takes key status without deactivating the
+ * app in front; the helper then treats that app as focused, skips its own focus step, and the
+ * app drops every pointer click while the helper still reports it as sent.
+ */
+function releaseKeyboard(window: BrowserWindow): void {
+  if (!window.isFocusable()) return;
+  window.blur();
+  window.setFocusable(false);
 }
 
 function protectRenderer(window: BrowserWindow): void {
