@@ -41,6 +41,7 @@ export type ModelEvent =
   /** The reply failed or broke off; the loop decides whether to retry. */
   | { type: "error"; message: string };
 
+/** An aborted stream throws its signal's reason, so the loop can tell a pause from Stop. */
 export type ModelClient = {
   stream(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent>;
 };
@@ -49,6 +50,8 @@ export type ModelClient = {
 export type ActionResult =
   /** Nothing was sent: bad arguments, blocked, the user said no, or the helper rejected the target. */
   | { kind: "refused"; text: string }
+  /** Nothing was sent because the user paused first; not a refusal of the action. */
+  | { kind: "paused"; text: string }
   /** New information and no input: a fresh read, an answer from the user, a hand-over. */
   | { kind: "observed"; text: string; scope?: string }
   /**
@@ -85,6 +88,8 @@ export type ActionRunner = {
   tools?: ToolSpec[];
   /** Fixes the snapshot this reply is planned from: each call's `expect` comes from it. */
   beginReply(): void;
+  /** After a pause the user may have changed anything: what is new, for the model. */
+  refresh(signal: AbortSignal): Promise<string>;
   /** Runs one non-`done` call, including calls marked `invalid`. Never resends input. */
   run(call: ToolCall, signal: AbortSignal): Promise<ActionResult>;
 };
@@ -102,4 +107,6 @@ export type LoopEvent =
   | { type: "reply"; turn: number; ms: number }
   /** `turn` is the turn count when the request was made; a salvage request repeats the last one. */
   | { type: "usage"; turn: number; usage: Usage }
-  | { type: "action"; call: ToolCall; result: ActionResult };
+  | { type: "action"; call: ToolCall; result: ActionResult }
+  /** Nothing is running any more; the loop waits for the user. */
+  | { type: "paused" };

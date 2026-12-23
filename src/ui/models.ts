@@ -44,7 +44,15 @@ type RunView = { runId: string };
 export type UiView =
   | { kind: "rest" }
   | { kind: "input" }
-  | (RunView & { kind: "acting"; target: UiTarget | null; activity: Activity })
+  | (RunView & {
+      kind: "acting";
+      target: UiTarget | null;
+      activity: Activity;
+      /** False while stopping and while the closing summary is written. */
+      canPause: boolean;
+    })
+  /** `ready` once nothing is running; only then may Kestrel take the keyboard. */
+  | (RunView & { kind: "paused"; ready: boolean; request: string })
   /** The request names the app and window being approved; there is no second target here. */
   | (RunView & { kind: "approval"; approvalId: string; request: ApprovalRequest })
   | {
@@ -71,7 +79,9 @@ export type UiCommand =
   | { type: "quit" }
   | { type: "request-access" }
   | { type: "submit"; text: string }
-  | { type: "stop"; runId: string }
+  | { type: "stop" | "pause"; runId: string }
+  /** Null carries on with the same task. */
+  | { type: "steer"; runId: string; text: string | null }
   | { type: "approve"; runId: string; approvalId: string; choice: ApprovalChoice };
 
 export type CommandReply = { ok: true } | { ok: false; message: string };

@@ -66,7 +66,9 @@ export async function startOverlay(): Promise<void> {
     mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
     onChange: (state) => {
       if (!window.isDestroyed()) {
-        if (state.view.kind !== "input") releaseKeyboard(window);
+        const { view } = state;
+        if (view.kind === "paused" && view.ready) takeKeyboard(window);
+        else if (view.kind !== "input") releaseKeyboard(window);
         window.webContents.send(UI_CHANNELS.state, state);
       }
     },
@@ -78,10 +80,17 @@ export async function startOverlay(): Promise<void> {
   window.showInactive();
 }
 
+/** Once, when a pause is reached; later updates must not pull focus back from the user. */
+function takeKeyboard(window: BrowserWindow): void {
+  if (window.isFocusable()) return;
+  window.setFocusable(true);
+  window.focus();
+}
+
 /**
- * Only the composer may hold the keyboard. A panel takes key status without deactivating the
- * app in front; the helper then treats that app as focused, skips its own focus step, and the
- * app drops every pointer click while the helper still reports it as sent.
+ * Only the composer and a paused run's box may hold the keyboard. A panel takes key status
+ * without deactivating the app in front; the helper then treats that app as focused, skips its
+ * own focus step, and the app drops every pointer click while the helper still reports it as sent.
  */
 function releaseKeyboard(window: BrowserWindow): void {
   if (!window.isFocusable()) return;
@@ -151,7 +160,7 @@ function registerBridge(
           command.type === "open" || command.type === "new-run" || command.type === "retry-access";
         if (opening) {
           const view = session.snapshot.view.kind;
-          if (view === "acting" || view === "approval") {
+          if (view === "acting" || view === "approval" || view === "paused") {
             throw new Error("Stop the current run and wait for it to finish first.");
           }
           window.blur();

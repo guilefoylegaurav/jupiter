@@ -1,10 +1,11 @@
-import { CaretUpIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
+import { CaretUpIcon, PauseIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { motion } from "motion/react";
 import { useCallback } from "react";
 
 import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay } from "./Display.js";
+import { PausedRun } from "./PausedRun.js";
 import { useBackend } from "./use-backend.js";
 import { useDrag } from "./use-drag.js";
 import { useHeldActivity } from "./use-held-activity.js";
@@ -29,7 +30,9 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
         : "compact"
       : state.view.kind === "approval"
         ? "expanded"
-        : state.view.kind;
+        : state.view.kind === "paused"
+          ? "input"
+          : state.view.kind;
   const surface = useSurface(bridge, desired);
   const activity = useHeldActivity(state?.view.kind === "acting" ? state.view.activity : null);
 
@@ -59,6 +62,8 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       className={`overlay at-${surface.corner.x} at-${surface.corner.y}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
+        // While paused, one key must not end the run.
+        if (view.kind === "paused") return;
         if (active) stop();
         else collapse();
       }}
@@ -85,6 +90,18 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
           title="Stop run"
         >
           <SquareIcon size={12} weight="fill" />
+        </button>
+      )}
+      {view.kind === "acting" && !expanded && (
+        <button
+          className="orb-stop orb-pause"
+          data-hit
+          onClick={() => void send({ type: "pause", runId: view.runId })}
+          disabled={!view.canPause}
+          aria-label="Pause run"
+          title="Pause and change instructions"
+        >
+          <PauseIcon size={13} weight="fill" />
         </button>
       )}
       <motion.section
@@ -150,28 +167,43 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                 <span>kestrel</span>
               </div>
               {view.kind !== "input" && (
-                <span className="header-caption">
-                  {view.kind === "approval"
-                    ? "Your permission"
-                    : view.kind === "acting"
-                      ? "Working"
-                      : "Run complete"}
+                <span className="header-caption" role="status">
+                  {view.kind === "paused"
+                    ? view.ready
+                      ? "Paused"
+                      : "Pausing…"
+                    : view.kind === "approval"
+                      ? "Your permission"
+                      : view.kind === "acting"
+                        ? "Working"
+                        : "Run complete"}
                 </span>
               )}
-              <button
-                className="icon-button"
-                title={
-                  active ? "Stop run" : view.kind === "input" ? "Cancel input" : "Collapse Kestrel"
-                }
-                aria-label={
-                  active ? "Stop run" : view.kind === "input" ? "Cancel input" : "Collapse Kestrel"
-                }
-                onClick={active ? stop : collapse}
-              >
-                <XIcon size={15} />
-              </button>
+              {view.kind !== "paused" && (
+                <button
+                  className="icon-button"
+                  title={
+                    active
+                      ? "Stop run"
+                      : view.kind === "input"
+                        ? "Cancel input"
+                        : "Collapse Kestrel"
+                  }
+                  aria-label={
+                    active
+                      ? "Stop run"
+                      : view.kind === "input"
+                        ? "Cancel input"
+                        : "Collapse Kestrel"
+                  }
+                  onClick={active ? stop : collapse}
+                >
+                  <XIcon size={15} />
+                </button>
+              )}
             </header>
             {view.kind === "input" && <Composer state={state} error={issue} send={send} />}
+            {view.kind === "paused" && <PausedRun view={view} error={issue} send={send} />}
             {view.kind === "approval" && <ApprovalDisplay view={view} send={send} />}
             {view.kind === "result" && <ResultDisplay view={view} send={send} />}
             <footer className="panel-footer">
@@ -182,7 +214,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                 title={contextLabel(state)}
               />
             </footer>
-            {issue && view.kind !== "input" && (
+            {issue && view.kind !== "input" && view.kind !== "paused" && (
               <p className="panel-error" role="alert">
                 {issue}
               </p>

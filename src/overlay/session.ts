@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { runTask } from "../agent/loop.js";
 import type { LoopEvent, TaskEnd } from "../agent/models.js";
+import { Steering } from "../agent/steering.js";
 import { DesktopRunner } from "../desktop/runner.js";
 import { HelperError } from "../helper/models.js";
 import { helperPath } from "../helper/path.js";
@@ -24,8 +25,10 @@ type Options = {
 
 type ActiveRun = {
   id: string;
+  request: string;
   runner: DesktopRunner;
   stop: AbortController;
+  steering: Steering;
   sent: boolean;
   uncertain: boolean;
   dispatching: boolean;
@@ -72,6 +75,14 @@ export class OverlaySession {
     if (command.type === "stop") {
       if (this.run?.id !== command.runId) throw new Error("That run is no longer active.");
       this.stop();
+      return;
+    }
+    if (command.type === "pause") {
+      this.pause(command.runId);
+      return;
+    }
+    if (command.type === "steer") {
+      this.steer(command.runId, command.text);
       return;
     }
     if (command.type === "approve") {
@@ -129,14 +140,31 @@ export class OverlaySession {
     if (!run) return;
     run.trace?.record({ type: "run.stop" });
     run.stop.abort();
-    this.update({
-      view: {
-        kind: "acting",
-        runId: run.id,
-        target: targetForUi(run),
-        activity: { kind: "stopping" },
-      },
-    });
+    this.update({ view: actingView(run, { kind: "stopping" }) });
+  }
+
+  /** The loop reports when nothing is running any more; until then the view is not ready. */
+  private pause(runId: string): void {
+    const run = this.run;
+    const { view } = this.state;
+    if (run?.id !== runId || (view.kind !== "acting" && view.kind !== "approval")) {
+      throw new Error("That run is no longer active.");
+    }
+    if (run.stop.signal.aborted) throw new Error("That run is already stopping.");
+    run.steering.request();
+    this.update({ view: { kind: "paused", runId, ready: false, request: run.request } });
+    this.approval?.settle("steered");
+  }
+
+  private steer(runId: string, text: string | null): void {
+    const run = this.run;
+    const { view } = this.state;
+    if (run?.id !== runId || view.kind !== "paused" || !view.ready) {
+      throw new Error("Kestrel is not paused.");
+    }
+    // Leaving the paused view releases the keyboard, which must happen before anything runs.
+    this.update({ view: actingView(run, { kind: "thinking" }) });
+    run.steering.resume(text);
   }
 
   async close(): Promise<void> {
@@ -233,13 +261,17 @@ export class OverlaySession {
     const helper = this.helper;
     if (!this.state.desktopReady || !helper)
       throw new Error("Desktop access is not ready. Retry setup.");
+    const steering = new Steering();
     const run: ActiveRun = {
       id: randomUUID(),
+      request: text,
+      steering,
       runner: new DesktopRunner({
         helper,
         focus: this.focusHint,
         mode: this.options.mode,
         ask: (request, signal) => this.ask(run)(request, signal),
+        isPaused: () => steering.paused,
         ...(process.env.KESTREL_TRACE === "1"
           ? { trace: (event: TraceEvent) => run.trace?.record(event) }
           : {}),
@@ -280,6 +312,7 @@ export class OverlaySession {
         runner: traceRunner(run.runner, trace),
         ...(trace ? { trace } : {}),
         signal: run.stop.signal,
+        steering: run.steering,
         onEvent: (event) => {
           this.event(run, event);
         },
@@ -313,16 +346,18 @@ export class OverlaySession {
     }
   }
 
-  /** After Stop the "stopping" activity is final for this run. */
+  /** After Stop the "stopping" activity is final for this run; a pause keeps its own view. */
   private progress(run: ActiveRun, activity: Activity): void {
-    if (this.run !== run || run.stop.signal.aborted) return;
-    const target = targetForUi(run);
-    this.update({ view: { kind: "acting", runId: run.id, target, activity } });
+    if (this.run !== run || run.stop.signal.aborted || run.steering.paused) return;
+    this.update({ view: actingView(run, activity) });
   }
 
   private event(run: ActiveRun, event: LoopEvent): void {
     run.trace?.loop(event);
     if (event.type === "planning") this.progress(run, { kind: "thinking" });
+    if (event.type === "paused" && !run.stop.signal.aborted) {
+      this.update({ view: { kind: "paused", runId: run.id, ready: true, request: run.request } });
+    }
     if (event.type === "usage") this.update({ inputTokens: event.usage.inputTokens });
     if (event.type === "action") {
       run.dispatching = false;
@@ -340,6 +375,7 @@ export class OverlaySession {
   private ask(run: ActiveRun): AskUser {
     return (request, signal) => {
       signal.throwIfAborted();
+      if (run.steering.paused) return Promise.resolve("steered");
       return new Promise<Approval>((resolve, reject) => {
         const id = randomUUID();
         const cleanup = (): void => {
@@ -382,6 +418,11 @@ function resultView(run: ActiveRun, end: TaskEnd): UiView {
     message: end.status === "failed" ? end.reason : end.summary,
     target: targetForUi(run),
   };
+}
+
+function actingView(run: ActiveRun, activity: Activity): UiView {
+  const canPause = run.steering.open && !run.stop.signal.aborted;
+  return { kind: "acting", runId: run.id, target: targetForUi(run), activity, canPause };
 }
 
 /** Renderer receives a projection, not the coordinator's internal app/permission identity. */

@@ -172,7 +172,7 @@ h1 {
 .acting-status {
   position: absolute;
   top: 50%;
-  right: 110px;
+  right: 146px;
   transform: translateY(-50%);
   width: max-content;
   max-width: 200px;
@@ -187,7 +187,7 @@ h1 {
 }
 .at-left .acting-status {
   right: auto;
-  left: 110px;
+  left: 146px;
 }
 .acting-app,
 .acting-step {
@@ -226,7 +226,17 @@ h1 {
   right: auto;
   left: 74px;
 }
-.orb-stop:hover:not(:disabled) {
+.orb-pause {
+  right: 110px;
+}
+.at-left .orb-pause {
+  right: auto;
+  left: 110px;
+}
+.orb-pause:hover:not(:disabled) {
+  color: var(--accent);
+}
+.orb-stop:not(.orb-pause):hover:not(:disabled) {
   color: var(--danger);
   background: var(--surface-raised);
 }
@@ -416,6 +426,24 @@ h1 {
   min-height: 32px;
   flex-shrink: 0;
 }
+.paused-task {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+.paused-actions {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex-shrink: 0;
+}
+.paused-actions .secondary-button {
+  gap: 8px;
+}
 .panel-footer {
   min-height: 22px;
   display: flex;
@@ -540,10 +568,13 @@ h1 {
 }
 .decision-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1.5fr 1.3fr;
   gap: 8px;
   margin-top: 15px;
   flex-shrink: 0;
+}
+.decision-actions button {
+  padding: 0;
 }
 .primary-button,
 .secondary-button {
@@ -656,7 +687,7 @@ h1 {
 .compact-error {
   position: absolute;
   top: 50%;
-  right: 110px;
+  right: 146px;
   transform: translateY(-50%);
   width: max-content;
   max-width: 200px;
@@ -671,7 +702,7 @@ h1 {
 }
 .at-left .compact-error {
   right: auto;
-  left: 110px;
+  left: 146px;
 }
 .bridge-notice {
   padding: 24px;

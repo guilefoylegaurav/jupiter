@@ -13,7 +13,7 @@ const ORB_EXTENT: Extent = { width: ORB, height: ORB };
 /** Window sizes. Compact is symmetrical, so changing corner does not move a resting bubble. */
 const SIZES: Record<SurfaceSize, Extent> = {
   compact: { width: ORB + 2 * PADDING.x, height: ORB + 2 * PADDING.y },
-  acting: { width: 352, height: ORB + 2 * PADDING.y },
+  acting: { width: 388, height: ORB + 2 * PADDING.y },
   input: { width: 420, height: 364 },
   expanded: { width: 420, height: 444 },
   result: { width: 420, height: 608 },

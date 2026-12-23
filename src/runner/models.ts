@@ -5,8 +5,11 @@ export type Target = {
   appId?: string | null;
 };
 
-/** "app" allows detected changes for this run, not protected or unclear actions. */
-export type Approval = "yes" | "no" | "app";
+/**
+ * "app" allows detected changes for this run, not protected or unclear actions. "steered" is no
+ * answer: the user paused instead, so nothing is sent and nothing is refused.
+ */
+export type Approval = "yes" | "no" | "app" | "steered";
 
 /** An observed control in plain words: its label and a readable role like "text field". */
 export type ApprovalControl = { label: string | null; role: string };

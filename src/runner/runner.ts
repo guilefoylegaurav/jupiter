@@ -73,7 +73,12 @@ export type RunnerDeps = {
   /** Real execution boundaries, never inferred from animation or model prose. */
   onProgress?: (progress: { stage: "reading" | "dispatch"; activity: Activity }) => void;
   trace?: TraceSink;
+  /** Checked right before input is sent; once sent, an action always finishes. */
+  isPaused?: () => boolean;
 };
+
+/** Whether the user was asked, or why nothing may be sent. */
+type Permission = Parsed<boolean> | { ok: false; paused: true };
 
 export class HelperRunner implements ActionRunner {
   private latest: WindowSnapshot | null = null;
@@ -99,6 +104,12 @@ export class HelperRunner implements ActionRunner {
     this.planned = snapshot;
     this.shown = snapshot;
     return wrapScreen(renderSnapshot(snapshot));
+  }
+
+  async refresh(signal: AbortSignal): Promise<string> {
+    const window = await this.windowNow();
+    signal.throwIfAborted();
+    return window;
   }
 
   beginReply(): void {
@@ -138,7 +149,9 @@ export class HelperRunner implements ActionRunner {
     }
     const input = prepared.value;
     const permission = await this.authorize(action, input, current, signal);
-    if (!permission.ok) return refused(`refused: ${permission.message}`);
+    if (!permission.ok) {
+      return "paused" in permission ? PAUSED : refused(`refused: ${permission.message}`);
+    }
     // The menus can change while the user decides; the window itself was checked again above.
     if (permission.value && action.tool === "menu") {
       const again = await this.prepare(action, evidence, signal);
@@ -147,6 +160,7 @@ export class HelperRunner implements ActionRunner {
     }
     const windows = input.op === "menu" ? await this.windowIds() : null;
     signal.throwIfAborted();
+    if (this.deps.isPaused?.()) return PAUSED;
     const node = current.nodes.find((item) => item.id !== null && item.id === input.id) ?? null;
     this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
@@ -260,7 +274,7 @@ export class HelperRunner implements ActionRunner {
     input: ActInput,
     snapshot: WindowSnapshot,
     signal: AbortSignal,
-  ): Promise<Parsed<boolean>> {
+  ): Promise<Permission> {
     const { app } = this.deps.target;
     const assessment = assess(input, snapshot, app);
     const decision = decide(assessment, {
@@ -299,6 +313,7 @@ export class HelperRunner implements ActionRunner {
     const binding = bindApproval(snapshot, input);
     const answer = await traceAsker(this.deps.ask, this.deps.trace)(request, signal);
     signal.throwIfAborted();
+    if (answer === "steered") return { ok: false, paused: true };
     if (answer !== "yes" && answer !== "app")
       return { ok: false, message: "The user said no. Nothing was sent." };
     if (answer === "app" && !decision.canAllowApp) {
@@ -525,6 +540,11 @@ export class HelperRunner implements ActionRunner {
     }
   }
 }
+
+const PAUSED: ActionResult = {
+  kind: "paused",
+  text: "not sent: the user paused the run before this action. Nothing was sent.",
+};
 
 const SETTLE_MS = [100, 150, 250];
 /** Chrome reports where a scroll ended about 0.5 s after its first movement (2026-12-23). */

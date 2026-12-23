@@ -28,6 +28,7 @@ type Options = {
   mode: PermissionMode;
   onProgress?: (progress: DesktopProgress) => void;
   trace?: TraceSink;
+  isPaused?: () => boolean;
 };
 
 type Selection = {
@@ -75,6 +76,25 @@ export class DesktopRunner implements ActionRunner {
 
   async initialContext(signal: AbortSignal): Promise<string> {
     return (await this.desktop(signal)).text;
+  }
+
+  /** The user may have switched apps or closed the window, so it is checked and raised again. */
+  async refresh(signal: AbortSignal): Promise<string> {
+    const active = this.active;
+    if (!active) return "No window is selected.";
+    active.raised = false;
+    try {
+      await validateApplication(this.options.helper, active.target, signal);
+      return await active.runner.refresh(signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      const gone =
+        error instanceof TargetChangedError ||
+        (error instanceof HelperError && error.failure.source === "helper");
+      if (!gone) throw error;
+      this.active = null;
+      return "The window you were using is no longer available. Call desktop to find a window.";
+    }
   }
 
   beginReply(): void {
@@ -173,6 +193,7 @@ export class DesktopRunner implements ActionRunner {
       typed: this.typed,
       referencePrefix: `w${String(this.generation)}_`,
       ...(this.options.trace ? { trace: this.options.trace } : {}),
+      ...(this.options.isPaused ? { isPaused: this.options.isPaused } : {}),
       onProgress: (progress) => {
         this.progress(progress.stage, progress.activity);
       },

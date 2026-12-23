@@ -8,7 +8,7 @@ import type { ModelMessage } from "ai";
 
 import type { TraceSink } from "../trace/models.js";
 import { newGuards, recordGuards, type Guards } from "./guards.js";
-import { noteMessage, replyMessages, userMessage } from "./messages.js";
+import { noteMessage, replyMessages, steerMessage, userMessage } from "./messages.js";
 import type {
   ActionResult,
   ActionRunner,
@@ -19,13 +19,15 @@ import type {
   ToolCall,
 } from "./models.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
+import { ReplyPaused, type Steering } from "./steering.js";
 import { DONE_ONLY, TOOLS, parseDone } from "./tools.js";
 
-const TURN_LIMIT = 30;
+const TURN_LIMIT = 100;
 const DONE_REFUSAL_LIMIT = 2;
 const PLAIN_ENDING_LIMIT = 2;
 
 const SKIP_STOPPED = "skipped: the user stopped the run. Nothing was sent.";
+const NOT_ENDED = "not accepted: the user paused the run before it ended.";
 const UNSEEN_IN_REPLY =
   "refused: you have not seen the results of this reply's actions yet. Check them, then call done.";
 const INTERRUPTED =
@@ -39,6 +41,8 @@ export type LoopDeps = {
   runner: ActionRunner;
   /** Stop: once aborted, nothing more is sent. */
   signal: AbortSignal;
+  /** Absent where the user has no way to pause, such as the terminal. */
+  steering?: Steering;
   onEvent: (event: LoopEvent) => void;
   trace?: TraceSink;
 };
@@ -51,6 +55,8 @@ type Task = {
   unseen: Array<{ scope: string | null; text: string }>;
   guards: Guards;
   turns: number;
+  /** Moves on with each new instruction. */
+  turnLimit: number;
   doneRefusals: number;
   plainEndings: number;
   sentAny: boolean;
@@ -72,6 +78,7 @@ export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd>
     unseen: [],
     guards: newGuards(),
     turns: 0,
+    turnLimit: TURN_LIMIT,
     doneRefusals: 0,
     plainEndings: 0,
     sentAny: false,
@@ -89,11 +96,23 @@ export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd>
 
 async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
   let retried = false;
-  while (task.turns < TURN_LIMIT) {
+  for (;;) {
     if (deps.signal.aborted) return stopped(task);
+    // Again if the user pauses once more while the window is being read.
+    while (deps.steering?.paused) await takeInstruction(task, deps, deps.steering);
+    if (task.turns >= task.turnLimit) break;
     task.turns++;
     deps.runner.beginReply();
     const reply = await runReply(task, deps);
+
+    if (deps.steering?.paused) {
+      // Only what ran is kept; an ending the user interrupted does not count.
+      const last = reply.calls.at(-1);
+      if (reply.end && last) last.result = NOT_ENDED;
+      if (reply.calls.length > 0) task.messages.push(...replyMessages(reply.text, reply.calls));
+      retried = false;
+      continue;
+    }
 
     if (reply.interrupted !== null && reply.calls.length === 0) {
       // Nothing ran, so the same request is tried once more; the partial text is dropped.
@@ -116,6 +135,31 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     }
   }
   return salvage(task, deps, "the run reached its turn limit.");
+}
+
+/** Waits for the user, then gives the model their words and what changed on screen meanwhile. */
+async function takeInstruction(task: Task, deps: LoopDeps, steering: Steering): Promise<void> {
+  deps.trace?.({ type: "loop.paused", data: { turn: task.turns } });
+  deps.onEvent({ type: "paused" });
+  const instruction = await steering.wait(deps.signal);
+  deps.trace?.({
+    type: "loop.resumed",
+    data: { turn: task.turns, steered: instruction !== null },
+    content: { instruction },
+  });
+  const window = await deps.runner.refresh(deps.signal);
+  if (instruction === null) {
+    task.messages.push(
+      noteMessage(`the user paused the run, then let it carry on with the same task. ${window}`),
+    );
+    return;
+  }
+  task.messages.push(steerMessage(instruction, window));
+  // A new plan starts with fresh limits. Unseen results stay: they must still be checked.
+  task.guards = newGuards();
+  task.doneRefusals = 0;
+  task.plainEndings = 0;
+  task.turnLimit = task.turns + TURN_LIMIT;
 }
 
 /** A reply with no tool call: an answer if nothing was sent, otherwise a nudge, then partial. */
@@ -142,7 +186,11 @@ function plainEnding(task: Task, text: string, trace: TraceSink | undefined): Ta
 async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
   const reply: Reply = { text: "", calls: [], end: null, interrupted: null };
   const cutReply = new AbortController(); // drops whatever the model is still writing
-  const signal = AbortSignal.any([deps.signal, cutReply.signal]);
+  const signal = AbortSignal.any([
+    deps.signal,
+    cutReply.signal,
+    ...(deps.steering ? [deps.steering.signal] : []),
+  ]);
   const request = {
     system: SYSTEM_PROMPT,
     messages: task.messages,
@@ -168,6 +216,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         break;
       }
 
+      if (deps.steering?.paused) break; // planned before the pause, and not started
       const call = event.call;
       if (reply.calls.length === 0) {
         deps.onEvent({ type: "first_call", turn: task.turns, ms: performance.now() - started });
@@ -209,7 +258,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       });
       deps.onEvent({ type: "action", call, result });
 
-      const reason = replyBoundary(result);
+      const reason = deps.steering?.paused ? "paused" : replyBoundary(result);
       if (reason !== null || task.guards.stop !== null) {
         deps.trace?.({
           type: "reply.boundary",
@@ -223,6 +272,8 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         break;
       }
     }
+  } catch (error) {
+    if (deps.signal.aborted || !(error instanceof ReplyPaused)) throw error;
   } finally {
     cutReply.abort();
     deps.onEvent({ type: "reply", turn: task.turns, ms: performance.now() - started });
@@ -292,6 +343,7 @@ function judgeDone(
 async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<TaskEnd> {
   const failed: TaskEnd = { status: "failed", reason, turns: task.turns };
   if (deps.signal.aborted) return stopped(task);
+  deps.steering?.close();
   deps.trace?.({ type: "loop.salvage", data: { turn: task.turns }, content: { reason } });
   task.messages.push(
     noteMessage(

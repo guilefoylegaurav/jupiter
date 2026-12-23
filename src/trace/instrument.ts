@@ -140,6 +140,7 @@ export function traceRunner(runner: ActionRunner, trace: TraceSink | undefined):
     beginReply: () => {
       runner.beginReply();
     },
+    refresh: (signal) => runner.refresh(signal),
     async initialContext(signal) {
       const started = performance.now();
       trace({ type: "context.start" });

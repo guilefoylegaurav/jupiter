@@ -1,7 +1,8 @@
-import { ArrowClockwiseIcon, ArrowUpIcon, ShieldCheckIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowClockwiseIcon, ShieldCheckIcon } from "@phosphor-icons/react";
+import { useRef, useState } from "react";
 
 import type { UiCommand, UiState } from "../ui/models.js";
+import { CommandField } from "./CommandField.js";
 
 export type Send = (command: UiCommand) => Promise<void>;
 
@@ -15,7 +16,6 @@ export function Composer({
   send: Send;
 }) {
   const [draft, setDraft] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
   const submitting = useRef(false);
   const issue =
     error ??
@@ -26,10 +26,6 @@ export function Composer({
   const canSend = Boolean(
     draft.trim() && state.desktopReady && state.modelConfigured && !state.preparingContext,
   );
-
-  useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-  }, []);
 
   const submit = async (): Promise<void> => {
     if (!canSend || submitting.current) return;
@@ -73,41 +69,15 @@ export function Composer({
           </button>
         </div>
       )}
-      <div className="command-field">
-        <label htmlFor="command">What would you like to do?</label>
-        <div className="command-area">
-          <textarea
-            id="command"
-            ref={field}
-            value={draft}
-            maxLength={8000}
-            placeholder="Describe a task for Kestrel…"
-            spellCheck={false}
-            onChange={(event) => {
-              setDraft(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void submit();
-              }
-            }}
-          />
-          <div className="command-tools">
-            <span className="key-hint">
-              ↵ Send <span>·</span> ⇧↵ New line
-            </span>
-            <button
-              type="submit"
-              className="send-button"
-              disabled={!canSend}
-              aria-label="Send command"
-            >
-              <ArrowUpIcon size={18} weight="bold" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
+      <CommandField
+        label="What would you like to do?"
+        placeholder="Describe a task for Kestrel…"
+        sendLabel="Send command"
+        value={draft}
+        canSend={canSend}
+        onChange={setDraft}
+        onSubmit={() => void submit()}
+      />
       {issue && !state.issue && (
         <p className="inline-error" role="alert">
           {issue}

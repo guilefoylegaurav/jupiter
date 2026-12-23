@@ -61,6 +61,13 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
           Deny
         </button>
         <button
+          className="secondary-button"
+          title="Send nothing and give a new instruction"
+          onClick={() => void send({ type: "pause", runId: view.runId })}
+        >
+          Change something
+        </button>
+        <button
           className="primary-button"
           onClick={() => {
             answer("yes");

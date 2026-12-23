@@ -9,6 +9,14 @@ export function userMessage(request: string, context: string): ModelMessage {
   return { role: "user", content: `${request}\n\nInitial context:\n${context}` };
 }
 
+/** What the user said while the run was paused; the prompt lets only this change the task. */
+export function steerMessage(instruction: string, window: string): ModelMessage {
+  return {
+    role: "user",
+    content: `[New instruction from the user]\n${instruction}\n\n[Kestrel note: the run was paused while the user wrote this. ${window}]`,
+  };
+}
+
 /** Kestrel's own line to the model; the prompt says these do not change the task. */
 export function noteMessage(text: string): ModelMessage {
   return { role: "user", content: `[Kestrel note: ${text}]` };

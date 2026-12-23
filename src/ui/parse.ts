@@ -29,7 +29,14 @@ export function parseCommand(value: unknown): UiCommand {
     case "submit":
       return { type: input.type, text: string(input.text, MAX_COMMAND_LENGTH).trim() };
     case "stop":
+    case "pause":
       return { type: input.type, runId: string(input.runId) };
+    case "steer":
+      return {
+        type: input.type,
+        runId: string(input.runId),
+        text: input.text === null ? null : string(input.text, MAX_COMMAND_LENGTH).trim(),
+      };
     case "approve": {
       const { choice } = input;
       if (choice !== "yes" && choice !== "no" && choice !== "app") {
