@@ -6,6 +6,7 @@ import { HelperError } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { AskUser } from "../runner/models.js";
+import { pause } from "../runner/pause.js";
 import { HelperRunner } from "../runner/runner.js";
 import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
@@ -258,23 +259,6 @@ async function waitForWindow(
     if (performance.now() >= deadline) return false;
     await pause(OPEN_POLL_MS, signal);
   }
-}
-
-/** Resolves after `ms`, or at once on abort; never leaves a timer or listener behind. */
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const finish = (): void => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, ms);
-    signal.addEventListener("abort", finish, { once: true });
-  });
 }
 
 function windowScope(target: DesktopWindow): string {

@@ -18,9 +18,10 @@ import {
   type WindowSnapshot,
 } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
-import { diffSnapshots, openedBy, renderChanges } from "../observation/diff.js";
+import { diffSnapshots, openedBy, renderChanges, type Change } from "../observation/diff.js";
 import { renderSnapshot } from "../observation/render.js";
 import { assess } from "../policy/assess.js";
+import { isTextEntry } from "../policy/context.js";
 import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { Activity } from "../ui/models.js";
@@ -28,6 +29,7 @@ import { parseAction, type Action } from "./action.js";
 import { approvalBasis, approvalRequest, describeControl } from "./approval.js";
 import { prepareInput } from "./input.js";
 import type { AskUser, Target } from "./models.js";
+import { observeOutcome } from "./outcome.js";
 
 export type { Approval, ApprovalRequest, AskUser, Target } from "./models.js";
 
@@ -49,6 +51,8 @@ export type RunnerDeps = {
 export class HelperRunner implements ActionRunner {
   private latest: WindowSnapshot | null = null;
   private planned: WindowSnapshot | null = null;
+  /** The window as the model last saw it, so a refusal can report only what is new. */
+  private shown: WindowSnapshot | null = null;
   private readonly permissions: RunPermissions;
 
   constructor(private readonly deps: RunnerDeps) {
@@ -64,6 +68,7 @@ export class HelperRunner implements ActionRunner {
     const snapshot = await this.readWindow();
     signal.throwIfAborted();
     this.planned = snapshot;
+    this.shown = snapshot;
     return wrapScreen(renderSnapshot(snapshot));
   }
 
@@ -84,8 +89,11 @@ export class HelperRunner implements ActionRunner {
     const current = await this.readWindow();
     signal.throwIfAborted();
     const prepared = prepareInput(action, { planned, latest, current });
-    if (!prepared.ok)
-      return refused(`refused: ${prepared.message} Nothing was sent.\n${windowText(current)}`);
+    if (!prepared.ok) {
+      return refused(
+        `refused: ${prepared.message} Nothing was sent. ${this.newSinceShown(current)}`,
+      );
+    }
     const input = prepared.value;
     const permission = await this.authorize(action, input, current, signal);
     if (!permission.ok) return refused(`refused: ${permission.message} Nothing was sent.`);
@@ -99,7 +107,7 @@ export class HelperRunner implements ActionRunner {
       nonce: randomUUID(),
       input: nativeInput(input, this.deps.referencePrefix ?? ""),
     });
-    return this.interpret(action, result, permission.value);
+    return this.interpret(action, { input, result, waitedForUser: permission.value, signal });
   }
 
   /** Approval is tied to observed semantic contents, not just the control's label. */
@@ -154,9 +162,9 @@ export class HelperRunner implements ActionRunner {
 
   private async interpret(
     action: Exclude<Action, { tool: "read" }>,
-    result: ActResult,
-    waitedForUser: boolean,
+    delivery: { input: ActInput; result: ActResult; waitedForUser: boolean; signal: AbortSignal },
   ): Promise<ActionResult> {
+    const { input, result, waitedForUser, signal } = delivery;
     const target = action.tool === "key" ? null : action.id;
     if (result.kind === "rejected") return this.rejected(result);
 
@@ -173,12 +181,33 @@ export class HelperRunner implements ActionRunner {
       const text = `${receipt(action)} (${result.performed}), but the window could not be read afterwards (${why}). Call read to see it.`;
       return { ...sent, text, delivery: "delivered", effect: "unknown" };
     }
-    const after = this.scopedSnapshot(result.after);
-    this.latest = after;
-    const changes = diffSnapshots(before, after);
-    const text = `${receipt(action)} (${result.performed}). ${changesText(changes, after)}`;
+    this.latest = this.scopedSnapshot(result.after);
+    const caret = movesCaret(input, before);
+    const { after, changes, textShown } = await observeOutcome({
+      before,
+      first: this.latest,
+      typed: input.op === "type" && input.id !== null ? { id: input.id, text: input.text } : null,
+      pointer: input.op === "click_point",
+      caret,
+      read: () => this.readAgain(),
+      signal,
+    });
+    this.shown = after;
+    const done = `${receipt(action)} (${result.performed}).`;
+    if (textShown === false) {
+      const text = `${done} The field does not show the typed text, so it may not have arrived. Do not type it again before checking with read. ${changesText(changes, after)}`;
+      return { ...sent, text, delivery: "delivered", effect: "unknown", opened: openedBy(changes) };
+    }
+    const quiet = caret && changes.length === 0;
+    const selectsOnly = input.op === "click_point" && input.count === 1 && changes.length === 0;
+    const note = quiet
+      ? " That is normal: the caret is not visible here. Carry on."
+      : selectsOnly
+        ? " Do not click it again: if you meant to open it, use double_click."
+        : "";
+    const text = `${done} ${changesText(changes, after)}${note}`;
     const effect = changes.length > 0 ? "changed" : "none";
-    return { ...sent, text, delivery: "delivered", effect, opened: openedBy(changes) };
+    return { ...sent, text, delivery: "delivered", effect, quiet, opened: openedBy(changes) };
   }
 
   /** Nothing was sent. A stale target comes with a fresh read, so the model can replan at once. */
@@ -205,6 +234,7 @@ export class HelperRunner implements ActionRunner {
   private async read(): Promise<ActionResult> {
     try {
       const snapshot = await this.readWindow();
+      this.shown = snapshot;
       return { kind: "observed", text: `The window now:\n${wrapScreen(renderSnapshot(snapshot))}` };
     } catch (error) {
       if (!(error instanceof HelperError)) throw error;
@@ -212,15 +242,43 @@ export class HelperRunner implements ActionRunner {
     }
   }
 
-  /** The window text after a fresh read, or why there is none. */
+  /** What is new after a fresh read, or why there is none. */
   private async windowNow(): Promise<string> {
-    const result = await this.read();
-    return result.kind === "observed" ? result.text : result.text.replace(/^error: /, "");
+    try {
+      return this.newSinceShown(await this.readWindow());
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      return `The window could not be read: ${error.message}`;
+    }
+  }
+
+  /** After a refusal the model already has the window; repeating it all only fills its context. */
+  private newSinceShown(current: WindowSnapshot): string {
+    const shown = this.shown;
+    this.shown = current;
+    if (shown === null || shown.session !== current.session) return windowText(current);
+    const changes = diffSnapshots(shown, current);
+    if (changes.length === 0) return "The window is as you last saw it.";
+    return changesText(changes, current);
   }
 
   private async readWindow(): Promise<WindowSnapshot> {
-    const { pid, window } = this.deps.target;
     this.deps.onProgress?.({ stage: "reading", activity: { kind: "reading" } });
+    return this.captureRead();
+  }
+
+  /** A further look at an input already delivered: a failed read must not hide that it was sent. */
+  private async readAgain(): Promise<WindowSnapshot | null> {
+    try {
+      return await this.captureRead();
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      return null;
+    }
+  }
+
+  private async captureRead(): Promise<WindowSnapshot> {
+    const { pid, window } = this.deps.target;
     const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
     this.latest = snapshot;
     return snapshot;
@@ -260,6 +318,13 @@ export class HelperRunner implements ActionRunner {
   }
 }
 
+/** Clicking into a text field, or a navigation key in one; Return is not navigation. */
+function movesCaret(input: ActInput, before: WindowSnapshot): boolean {
+  const target = before.nodes.find((node) => node.id === input.id);
+  if (!target || !isTextEntry(target)) return false;
+  return input.op === "key" ? input.combo !== "return" : input.op !== "type";
+}
+
 function nativeInput(input: ActInput, prefix: string): ActInput {
   if (input.id === null || prefix === "") return input;
   if (!input.id.startsWith(prefix)) throw new Error("The action has a different window reference.");
@@ -291,7 +356,7 @@ function receipt(action: Exclude<Action, { tool: "read" }>): string {
   return `pressed ${action.combo}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}`;
 }
 
-function changesText(changes: ReturnType<typeof diffSnapshots>, after: WindowSnapshot): string {
+function changesText(changes: Change[], after: WindowSnapshot): string {
   if (changes.length === 0) return "No change in the window.";
   if (changes.length > MAX_DIFF_LINES || changes.length > after.nodes.length / 2) {
     return `Most of the window changed. The window now:\n${wrapScreen(renderSnapshot(after))}`;

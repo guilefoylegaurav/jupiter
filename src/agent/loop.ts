@@ -204,7 +204,7 @@ function endsReply(result: ActionResult): boolean {
   if (result.kind !== "sent") return true; // refused, or new information
   return (
     result.delivery === "uncertain" ||
-    result.effect !== "changed" ||
+    (result.effect !== "changed" && result.quiet !== true) ||
     result.opened !== null ||
     result.waitedForUser
   );
@@ -215,7 +215,10 @@ function afterResult(task: Task, call: ToolCall, result: ActionResult): string |
   if (result.kind === "observed") {
     task.unseen = task.unseen.filter((item) => item.scope !== (result.scope ?? null));
   }
-  if (result.kind === "sent" && (result.delivery === "uncertain" || result.effect !== "changed")) {
+  if (
+    result.kind === "sent" &&
+    (result.delivery === "uncertain" || (result.effect !== "changed" && result.quiet !== true))
+  ) {
     task.unseen.push({
       scope: result.scope ?? null,
       text: firstLine(result.text).replace(/\.$/, ""),

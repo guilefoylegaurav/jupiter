@@ -1,7 +1,7 @@
 /**
  * What one action changed: the window before it against the window after it. Pure.
- * Items are matched by ID; positions are ignored as noise; text read from pixels (no ID)
- * is compared as lines.
+ * Items are matched by ID; positions and unlabelled layout items are ignored as noise; text
+ * read from pixels (no ID) is compared as lines.
  */
 
 import type { SnapshotNode, WindowSnapshot } from "../helper/models.js";
@@ -20,7 +20,29 @@ const OPENERS: Partial<Record<string, string>> = {
   menu: "a menu",
 };
 
+/** Web apps replace these constantly; when they hold nothing readable they are not evidence. */
+const LAYOUT = new Set(["group", "list", "table", "row", "column", "cell", "scroll", "other"]);
+/** States that say something about an item, unlike `scrolled` or `hidden` on a wrapper. */
+const MEANINGFUL_STATES = ["focused", "selected", "checked", "mixed", "expanded", "disabled"];
+
 export function diffSnapshots(before: WindowSnapshot, after: WindowSnapshot): Change[] {
+  return allChanges(before, after).filter((change) =>
+    change.kind === "changed"
+      ? !(isLayoutNoise(change.before) && isLayoutNoise(change.after))
+      : !isLayoutNoise(change.node),
+  );
+}
+
+function isLayoutNoise(node: SnapshotNode): boolean {
+  return (
+    LAYOUT.has(node.role) &&
+    !node.name?.trim() &&
+    !node.value?.trim() &&
+    !node.states.some((state) => MEANINGFUL_STATES.includes(state))
+  );
+}
+
+function allChanges(before: WindowSnapshot, after: WindowSnapshot): Change[] {
   const previous = new Map<string, SnapshotNode>();
   for (const node of before.nodes) if (node.id !== null) previous.set(node.id, node);
 

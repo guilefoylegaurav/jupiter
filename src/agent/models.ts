@@ -66,6 +66,8 @@ export type ActionResult =
       target: string | null;
       delivery: "delivered" | "uncertain";
       effect: "changed" | "none" | "unknown";
+      /** No visible change is normal for this input (placing or moving a caret). */
+      quiet?: boolean;
       /** "a dialog", "a new window", ... when the action opened something. */
       opened: string | null;
       /** The user was asked before sending; the window may have moved meanwhile. */
