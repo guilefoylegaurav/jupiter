@@ -4,6 +4,7 @@ import { runTask } from "../agent/loop.js";
 import type { LoopEvent, TaskEnd } from "../agent/models.js";
 import { DesktopRunner } from "../desktop/runner.js";
 import { HelperError } from "../helper/models.js";
+import { helperPath } from "../helper/path.js";
 import { HelperProcess } from "../helper/process.js";
 import { geminiClient } from "../model/gemini.js";
 import type { PermissionMode } from "../policy/models.js";
@@ -15,7 +16,6 @@ import type { Activity, UiCommand, UiState, UiTarget, UiView } from "../ui/model
 import { currentWindow } from "./current-window.js";
 
 type Options = {
-  helperPath: string | undefined;
   apiKey: string;
   model: string;
   mode: PermissionMode;
@@ -156,10 +156,7 @@ export class OverlaySession {
 
   private async getHelper(): Promise<HelperProcess> {
     if (this.helper) return this.helper;
-    if (!this.options.helperPath) {
-      throw new Error("Set KESTREL_HELPER to the hush-helper binary, then restart Kestrel.");
-    }
-    const helper = new HelperProcess(this.options.helperPath);
+    const helper = new HelperProcess(helperPath());
     try {
       await helper.start();
     } catch (error) {

@@ -46,7 +46,7 @@ type Pending = {
 };
 
 /**
- * Owns one hush-helper child process speaking JSON lines on stdin/stdout.
+ * Owns one kestrel-helper child process speaking JSON lines on stdin/stdout.
  * One request is in flight at a time: the task loop is sequential, and a
  * timer that starts while queued behind another request would be dishonest.
  * Replies are matched by the echoed `tag`, so a reply that arrives after its

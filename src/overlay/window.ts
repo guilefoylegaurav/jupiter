@@ -69,7 +69,6 @@ export async function startOverlay(): Promise<void> {
   const rendererPath = fileURLToPath(new URL("../renderer/index.html", import.meta.url));
   const rendererURL = pathToFileURL(rendererPath).href;
   const session = new OverlaySession({
-    helperPath: process.env.KESTREL_HELPER,
     apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "",
     model: process.env.KESTREL_MODEL ?? DEFAULT_GEMINI_MODEL,
     mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),

@@ -1,4 +1,4 @@
-/** Data shapes for the hush-helper protocol. No I/O here. */
+/** Data shapes for the kestrel-helper protocol. No I/O here. */
 
 export type Frame = { x: number; y: number; w: number; h: number };
 

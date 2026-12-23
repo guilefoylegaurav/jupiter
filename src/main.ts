@@ -2,7 +2,7 @@
  * Electron entry. No arguments (or --ui) opens the persistent overlay.
  * With only an app name, prints its main window. With a task, runs the terminal agent.
  *
- * Usage: KESTREL_HELPER=/path/to/hush-helper npm start -- [AppName] [task...]
+ * Usage: npm start -- [AppName] [task...]
  * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
  * KESTREL_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
  * KESTREL_APPROVAL_MODE=auto permits detected changes; default ask permits routine input.
@@ -14,6 +14,7 @@ import { app } from "electron";
 
 import { runTask } from "./agent/loop.js";
 import type { AppInfo, WindowInfo } from "./helper/models.js";
+import { helperPath } from "./helper/path.js";
 import { HelperProcess } from "./helper/process.js";
 import { DEFAULT_GEMINI_MODEL, geminiClient } from "./model/gemini.js";
 import { renderSnapshot } from "./observation/render.js";
@@ -46,8 +47,6 @@ void app
   });
 
 async function run(): Promise<void> {
-  const binary = process.env.KESTREL_HELPER;
-  if (!binary) throw new Error("Set KESTREL_HELPER to the hush-helper binary path");
   const [appName = DEFAULT_APP, ...words] = process.argv.slice(2);
   const task = words.join(" ").trim();
   const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "";
@@ -55,7 +54,7 @@ async function run(): Promise<void> {
     throw new Error(`Set GOOGLE_GENERATIVE_AI_API_KEY (in the environment or ${ENV_FILE})`);
   }
 
-  const helper = new HelperProcess(binary);
+  const helper = new HelperProcess(helperPath());
   await helper.start();
   try {
     const target = await findApp(helper, appName);
