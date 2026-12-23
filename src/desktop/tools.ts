@@ -11,7 +11,7 @@ export const DESKTOP_TOOLS: ToolSpec[] = [
   {
     name: "select_window",
     description:
-      "Select a window from the latest desktop inventory and read it. This issues fresh element IDs and does not guarantee physical foregrounding.",
+      "Select a window from the latest desktop inventory and read it. This issues fresh element IDs.",
     parameters: {
       type: "object",
       properties: {

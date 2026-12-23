@@ -30,7 +30,7 @@ const DESKTOP = `## Desktop routing (when desktop, select_window and open_app to
 - Initial context is app/window metadata, not the contents of the focused window. Pick the window relevant to the user's task, not automatically the one that was focused.
 - Use select_window with a listed reference to read a candidate and make it the action target. Use desktop to refresh the inventory; old inventory references expire on refresh.
 - Reuse existing windows and inspect browser tabs in the selected window when needed. Titles are hints, not proof of a page, chat, recipient, or result. Ask the user only when the destination is genuinely ambiguous.
-- Each selection issues fresh IDs such as w2_e12. Earlier selections' IDs are invalid, including when returning to a previously selected window. Physical foregrounding is not guaranteed by selection; the helper performs targeted input.
+- Each selection issues fresh IDs such as w2_e12. Earlier selections' IDs are invalid, including when returning to a previously selected window. Kestrel brings the selected window to the front itself before your first input there.
 - Desktop inventory is metadata only; it does not verify earlier uncertain actions. Read the affected window to assess those outcomes.
 - Reuse existing windows and tabs first. Minimized windows are listed but cannot be selected. Use open_app only when no suitable running window exists, or when the app's windows are all minimized. After open_app, select the new window from the returned inventory before acting.
 - To visit a website, open or reuse a browser and use its address bar.

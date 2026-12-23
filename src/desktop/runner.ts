@@ -11,6 +11,7 @@ import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
 import { openApp, type OpenedApp } from "./opener.js";
+import { raiseWindow } from "./raise.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
 import { DESKTOP_TOOLS, isDesktopTool, parseDesktopAction } from "./tools.js";
 
@@ -26,7 +27,16 @@ type Options = {
   onProgress?: (progress: DesktopProgress) => void;
 };
 
-type Selection = { target: DesktopWindow; runner: HelperRunner; generation: number };
+type Selection = {
+  target: DesktopWindow;
+  runner: HelperRunner;
+  generation: number;
+  /** Brought to the front once, before its first input; the user may then switch away. */
+  raised: boolean;
+};
+
+/** Reading a candidate window stays in the background; only acting in it brings it forward. */
+const INPUT_TOOLS = new Set(["click", "type", "key"]);
 
 /** One run's inventory references, selected window, and per-app allowance state. */
 export class DesktopRunner implements ActionRunner {
@@ -73,6 +83,15 @@ export class DesktopRunner implements ActionRunner {
         return refused("The target changed in this reply. Observe its new contents before acting.");
       }
       await validateApplication(this.options.helper, active.target, signal);
+      if (INPUT_TOOLS.has(call.name) && !active.raised) {
+        active.raised = true;
+        const raised = await raiseWindow(active.target, signal);
+        if (!raised) {
+          console.warn("the target window could not be brought to the front");
+        }
+        // The helper delivers input differently to the app in front, so it must see the change.
+        await validateApplication(this.options.helper, active.target, signal);
+      }
       const result = await active.runner.run(call, signal);
       if (result.kind !== "sent" && result.kind !== "observed") return result;
       return { ...result, scope: windowScope(active.target) };
@@ -142,7 +161,7 @@ export class DesktopRunner implements ActionRunner {
         "The window changed while being selected. Refresh desktop discovery.",
       );
     }
-    this.active = { target, runner, generation: this.generation };
+    this.active = { target, runner, generation: this.generation, raised: false };
     return {
       kind: "observed",
       scope: windowScope(target),
