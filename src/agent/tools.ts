@@ -1,11 +1,11 @@
 /**
- * The tools the model sees, and the parsing of `done`, which the loop handles itself.
- * The action runner parses the other tools' arguments.
+ * The tools the model sees, and the parsing of `done` and `ask_user`, which the loop
+ * handles itself. The action runner parses the other tools' arguments.
  */
 
 import type { JSONSchema7 } from "ai";
 
-import type { DoneOutcome, ToolCall, ToolSpec } from "./models.js";
+import type { DoneOutcome, Question, ToolCall, ToolSpec } from "./models.js";
 
 const ITEM_ID: JSONSchema7 = {
   type: "string",
@@ -135,6 +135,34 @@ const READ: ToolSpec = {
   parameters: { type: "object", properties: {}, additionalProperties: false },
 };
 
+const QUESTION_MAX = 300;
+const OPTION_MAX = 60;
+const OPTIONS_MAX = 4;
+
+const ASK_USER: ToolSpec = {
+  name: "ask_user",
+  description:
+    "Ask the user a question the task and the window cannot answer, and wait for the answer. Call it alone or last in a reply. The answer is not approval: Kestrel still asks before actions that need it.",
+  parameters: {
+    type: "object",
+    properties: {
+      message: {
+        type: "string",
+        description: `The question, at most ${String(QUESTION_MAX)} characters, e.g. "Which Alex: Alex Chen or Alex Rivera?"`,
+      },
+      options: {
+        type: "array",
+        items: { type: "string" },
+        minItems: 2,
+        maxItems: OPTIONS_MAX,
+        description: `Optional: 2 to ${String(OPTIONS_MAX)} short likely answers (at most ${String(OPTION_MAX)} characters each) the user can pick with one click. They can still type their own.`,
+      },
+    },
+    required: ["message"],
+    additionalProperties: false,
+  },
+};
+
 const OUTCOMES: readonly DoneOutcome[] = ["success", "partial", "failed"];
 
 const DONE: ToolSpec = {
@@ -164,6 +192,7 @@ export const TOOLS: ToolSpec[] = [
   MENUS,
   MENU,
   READ,
+  ASK_USER,
   DONE,
 ];
 
@@ -184,4 +213,62 @@ export function parseDone(call: ToolCall): Parsed<{ outcome: DoneOutcome; summar
     return { ok: false, message: 'done outcome must be "success", "partial" or "failed"' };
   if (typeof summary !== "string") return { ok: false, message: "done needs a summary" };
   return { ok: true, value: { outcome: known, summary } };
+}
+
+export function parseAsk(call: ToolCall): Parsed<Question> {
+  if (call.invalid !== undefined)
+    return { ok: false, message: `ask_user could not be read: ${call.invalid}` };
+  if (typeof call.input !== "object" || call.input === null) {
+    return { ok: false, message: "ask_user needs a message" };
+  }
+  const { message, options } = call.input as Record<string, unknown>;
+  if (typeof message !== "string" || message.trim() === "") {
+    return { ok: false, message: "ask_user needs a message: the question to show the user" };
+  }
+  const text = message.trim();
+  if (text.length > QUESTION_MAX) {
+    return {
+      ok: false,
+      message: `ask_user message must be at most ${String(QUESTION_MAX)} characters`,
+    };
+  }
+  const choices = parseOptions(options);
+  if (!choices.ok) return choices;
+  return { ok: true, value: { message: text, options: choices.value } };
+}
+
+/** Optional; when given, 2 to OPTIONS_MAX distinct short answers. */
+function parseOptions(options: unknown): Parsed<string[]> {
+  if (options === undefined || options === null) return { ok: true, value: [] };
+  if (!Array.isArray(options)) {
+    return { ok: false, message: "ask_user options must be a list of strings" };
+  }
+  const seen = new Set<string>();
+  const value: string[] = [];
+  for (const option of options) {
+    if (typeof option !== "string" || option.trim() === "") {
+      return { ok: false, message: "each ask_user option must be a non-empty string" };
+    }
+    const text = option.trim();
+    if (text.length > OPTION_MAX) {
+      return {
+        ok: false,
+        message: `each ask_user option must be at most ${String(OPTION_MAX)} characters`,
+      };
+    }
+    const key = text.toLowerCase();
+    if (seen.has(key)) return { ok: false, message: `ask_user option "${text}" is listed twice` };
+    seen.add(key);
+    value.push(text);
+  }
+  if (value.length === 1) {
+    return {
+      ok: false,
+      message: "give ask_user at least two options, or none and let the user type",
+    };
+  }
+  if (value.length > OPTIONS_MAX) {
+    return { ok: false, message: `ask_user takes at most ${String(OPTIONS_MAX)} options` };
+  }
+  return { ok: true, value };
 }

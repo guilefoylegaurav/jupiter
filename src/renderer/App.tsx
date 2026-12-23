@@ -6,6 +6,7 @@ import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay } from "./Display.js";
 import { PausedRun } from "./PausedRun.js";
+import { Question } from "./Question.js";
 import { useBackend } from "./use-backend.js";
 import { useDrag } from "./use-drag.js";
 import { useHeldActivity } from "./use-held-activity.js";
@@ -28,7 +29,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
         error
         ? "acting"
         : "compact"
-      : state.view.kind === "approval"
+      : state.view.kind === "approval" || state.view.kind === "question"
         ? "expanded"
         : state.view.kind === "paused"
           ? "input"
@@ -62,8 +63,8 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       className={`overlay at-${surface.corner.x} at-${surface.corner.y}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
-        // While paused, one key must not end the run.
-        if (view.kind === "paused") return;
+        // While paused or asked, one key must neither end the run nor answer for the user.
+        if (view.kind === "paused" || view.kind === "question") return;
         if (active) stop();
         else collapse();
       }}
@@ -168,18 +169,20 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
               </div>
               {view.kind !== "input" && (
                 <span className="header-caption" role="status">
-                  {view.kind === "paused"
-                    ? view.ready
-                      ? "Paused"
-                      : "Pausing…"
-                    : view.kind === "approval"
-                      ? "Your permission"
-                      : view.kind === "acting"
-                        ? "Working"
-                        : "Run complete"}
+                  {view.kind === "question"
+                    ? "Question for you"
+                    : view.kind === "paused"
+                      ? view.ready
+                        ? "Paused"
+                        : "Pausing…"
+                      : view.kind === "approval"
+                        ? "Your permission"
+                        : view.kind === "acting"
+                          ? "Working"
+                          : "Run complete"}
                 </span>
               )}
-              {view.kind !== "paused" && (
+              {view.kind !== "paused" && view.kind !== "question" && (
                 <button
                   className="icon-button"
                   title={
@@ -204,6 +207,9 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
             </header>
             {view.kind === "input" && <Composer state={state} error={issue} send={send} />}
             {view.kind === "paused" && <PausedRun view={view} error={issue} send={send} />}
+            {view.kind === "question" && (
+              <Question key={view.questionId} view={view} error={issue} send={send} />
+            )}
             {view.kind === "approval" && <ApprovalDisplay view={view} send={send} />}
             {view.kind === "result" && <ResultDisplay view={view} send={send} />}
             <footer className="panel-footer">
@@ -214,11 +220,14 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                 title={contextLabel(state)}
               />
             </footer>
-            {issue && view.kind !== "input" && view.kind !== "paused" && (
-              <p className="panel-error" role="alert">
-                {issue}
-              </p>
-            )}
+            {issue &&
+              view.kind !== "input" &&
+              view.kind !== "paused" &&
+              view.kind !== "question" && (
+                <p className="panel-error" role="alert">
+                  {issue}
+                </p>
+              )}
           </motion.div>
         )}
       </motion.section>

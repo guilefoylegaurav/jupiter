@@ -1,4 +1,10 @@
-import { SURFACE_SIZES, type DragRequest, type LayoutRequest, type UiCommand } from "./models.js";
+import {
+  SURFACE_SIZES,
+  type Answer,
+  type DragRequest,
+  type LayoutRequest,
+  type UiCommand,
+} from "./models.js";
 
 const MAX_COMMAND_LENGTH = 8_000;
 
@@ -49,9 +55,23 @@ export function parseCommand(value: unknown): UiCommand {
         choice,
       };
     }
+    case "answer":
+      return {
+        type: input.type,
+        runId: string(input.runId),
+        questionId: string(input.questionId),
+        answer: answer(input.answer),
+      };
     default:
       throw new Error("Unknown UI command.");
   }
+}
+
+function answer(value: unknown): Answer {
+  const input = object(value);
+  if (input.kind === "skipped") return { kind: "skipped" };
+  if (input.kind !== "answered") throw new Error("Invalid answer.");
+  return { kind: "answered", text: string(input.text, MAX_COMMAND_LENGTH).trim() };
 }
 
 export function parseLayout(value: unknown): LayoutRequest {

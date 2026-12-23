@@ -67,7 +67,8 @@ export async function startOverlay(): Promise<void> {
     onChange: (state) => {
       if (!window.isDestroyed()) {
         const { view } = state;
-        if (view.kind === "paused" && view.ready) takeKeyboard(window);
+        if ((view.kind === "paused" && view.ready) || view.kind === "question")
+          takeKeyboard(window);
         else if (view.kind !== "input") releaseKeyboard(window);
         window.webContents.send(UI_CHANNELS.state, state);
       }
@@ -88,7 +89,7 @@ function takeKeyboard(window: BrowserWindow): void {
 }
 
 /**
- * Only the composer and a paused run's box may hold the keyboard. A panel takes key status
+ * Only the composer, a paused run's box and a question may hold the keyboard. A panel takes key status
  * without deactivating the app in front; the helper then treats that app as focused, skips its
  * own focus step, and the app drops every pointer click while the helper still reports it as sent.
  */
@@ -160,7 +161,12 @@ function registerBridge(
           command.type === "open" || command.type === "new-run" || command.type === "retry-access";
         if (opening) {
           const view = session.snapshot.view.kind;
-          if (view === "acting" || view === "approval" || view === "paused") {
+          if (
+            view === "acting" ||
+            view === "approval" ||
+            view === "paused" ||
+            view === "question"
+          ) {
             throw new Error("Stop the current run and wait for it to finish first.");
           }
           window.blur();

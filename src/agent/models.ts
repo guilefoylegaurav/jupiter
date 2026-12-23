@@ -96,6 +96,18 @@ export type ActionRunner = {
 
 export type DoneOutcome = "success" | "partial" | "failed";
 
+/** A checked ask_user call, as the user sees it. Options are one-click answers. */
+export type Question = { message: string; options: string[] };
+
+/** The user's reply to a question. Neither kind is approval of any action. */
+export type Answer = { kind: "answered"; text: string } | { kind: "skipped" };
+
+/**
+ * Shows a question and settles only when the user answers or skips; rejects when the run
+ * is stopped. Absent where no one can answer, such as the terminal.
+ */
+export type Asker = (question: Question, signal: AbortSignal) => Promise<Answer>;
+
 export type TaskEnd =
   | { status: "done"; outcome: DoneOutcome; summary: string; turns: number; reason?: string }
   | { status: "stopped"; turns: number }

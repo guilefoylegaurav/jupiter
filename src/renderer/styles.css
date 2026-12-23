@@ -759,3 +759,18 @@ h1 {
     display: none;
   }
 }
+
+.question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.question-option {
+  height: 30px;
+  max-width: 100%;
+  padding: 0 12px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

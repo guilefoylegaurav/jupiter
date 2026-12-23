@@ -1,5 +1,8 @@
 /** Data crossing the isolated renderer boundary. No Electron or provider imports. */
+import type { Answer, Question } from "../agent/models.js";
 import type { ApprovalRequest } from "../runner/models.js";
+
+export type { Answer, Question } from "../agent/models.js";
 
 export type {
   ApprovalContent,
@@ -53,6 +56,8 @@ export type UiView =
     })
   /** `ready` once nothing is running; only then may Kestrel take the keyboard. */
   | (RunView & { kind: "paused"; ready: boolean; request: string })
+  /** The agent waits for an answer; nothing runs meanwhile, so Kestrel may take the keyboard. */
+  | (RunView & { kind: "question"; questionId: string; question: Question; request: string })
   /** The request names the app and window being approved; there is no second target here. */
   | (RunView & { kind: "approval"; approvalId: string; request: ApprovalRequest })
   | {
@@ -82,7 +87,8 @@ export type UiCommand =
   | { type: "stop" | "pause"; runId: string }
   /** Null carries on with the same task. */
   | { type: "steer"; runId: string; text: string | null }
-  | { type: "approve"; runId: string; approvalId: string; choice: ApprovalChoice };
+  | { type: "approve"; runId: string; approvalId: string; choice: ApprovalChoice }
+  | { type: "answer"; runId: string; questionId: string; answer: Answer };
 
 export type CommandReply = { ok: true } | { ok: false; message: string };
 export const SURFACE_SIZES = ["compact", "acting", "input", "expanded", "result"] as const;

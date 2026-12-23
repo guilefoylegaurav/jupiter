@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { runTask } from "../agent/loop.js";
-import type { LoopEvent, TaskEnd } from "../agent/models.js";
+import type { Answer, Asker, LoopEvent, TaskEnd } from "../agent/models.js";
 import { Steering } from "../agent/steering.js";
 import { DesktopRunner } from "../desktop/runner.js";
 import { HelperError } from "../helper/models.js";
@@ -42,12 +42,19 @@ type PendingApproval = {
   settle: (choice: Approval) => void;
 };
 
+type PendingQuestion = {
+  id: string;
+  runId: string;
+  settle: (answer: Answer) => void;
+};
+
 /** Owns the overlay's helper, run, and pending decision; the renderer is a projection. */
 export class OverlaySession {
   private state: UiState;
   private helper: HelperProcess | null = null;
   private run: ActiveRun | null = null;
   private approval: PendingApproval | null = null;
+  private question: PendingQuestion | null = null;
   private work: Promise<void> | null = null;
   private contextWork: Promise<void> | null = null;
   private contextStop: AbortController | null = null;
@@ -94,6 +101,14 @@ export class OverlaySession {
         throw new Error("This action requires one-time approval.");
       }
       pending.settle(command.choice);
+      return;
+    }
+    if (command.type === "answer") {
+      const pending = this.question;
+      if (!pending || pending.runId !== command.runId || pending.id !== command.questionId) {
+        throw new Error("That question is no longer pending.");
+      }
+      pending.settle(command.answer);
       return;
     }
     if (this.run) throw new Error("Stop the current run and wait for it to finish first.");
@@ -313,6 +328,7 @@ export class OverlaySession {
         ...(trace ? { trace } : {}),
         signal: run.stop.signal,
         steering: run.steering,
+        asker: this.asker(run),
         onEvent: (event) => {
           this.event(run, event);
         },
@@ -400,6 +416,43 @@ export class OverlaySession {
         this.update({ view: { kind: "approval", runId: run.id, approvalId: id, request } });
       });
     };
+  }
+
+  /** Settles only through the "answer" command; Stop rejects it. */
+  private asker(run: ActiveRun): Asker {
+    return (question, signal) =>
+      new Promise<Answer>((resolve, reject) => {
+        // An abort that already happened fires no event, so it is checked first.
+        if (signal.aborted) {
+          reject(new Error("The run was stopped."));
+          return;
+        }
+        if (this.question) throw new Error("Another question is already waiting.");
+        const id = randomUUID();
+        const cleanup = (): void => {
+          signal.removeEventListener("abort", abort);
+          this.question = null;
+        };
+        const abort = (): void => {
+          cleanup();
+          reject(new Error("The run was stopped."));
+        };
+        this.question = {
+          id,
+          runId: run.id,
+          settle: (answer) => {
+            // Cleared first, so a repeated command finds nothing pending.
+            cleanup();
+            // Leaving the question view releases the keyboard before anything runs.
+            this.progress(run, { kind: "thinking" });
+            resolve(answer);
+          },
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        this.update({
+          view: { kind: "question", runId: run.id, questionId: id, question, request: run.request },
+        });
+      });
   }
 }
 

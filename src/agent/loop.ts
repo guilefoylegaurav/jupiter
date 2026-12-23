@@ -7,11 +7,13 @@
 import type { ModelMessage } from "ai";
 
 import type { TraceSink } from "../trace/models.js";
+import { askUser } from "./ask.js";
 import { newGuards, recordGuards, type Guards } from "./guards.js";
 import { noteMessage, replyMessages, steerMessage, userMessage } from "./messages.js";
 import type {
   ActionResult,
   ActionRunner,
+  Asker,
   DoneOutcome,
   LoopEvent,
   ModelClient,
@@ -28,6 +30,7 @@ const PLAIN_ENDING_LIMIT = 2;
 
 const SKIP_STOPPED = "skipped: the user stopped the run. Nothing was sent.";
 const NOT_ENDED = "not accepted: the user paused the run before it ended.";
+const NOT_ASKED_PAUSED = "not asked: the user paused the run first. Plan again from what they say.";
 const UNSEEN_IN_REPLY =
   "refused: you have not seen the results of this reply's actions yet. Check them, then call done.";
 const INTERRUPTED =
@@ -43,6 +46,8 @@ export type LoopDeps = {
   signal: AbortSignal;
   /** Absent where the user has no way to pause, such as the terminal. */
   steering?: Steering;
+  /** Absent where no one can answer a question, such as the terminal. */
+  asker?: Asker;
   onEvent: (event: LoopEvent) => void;
   trace?: TraceSink;
 };
@@ -60,6 +65,8 @@ type Task = {
   doneRefusals: number;
   plainEndings: number;
   sentAny: boolean;
+  /** This run's questions to the user, normalized, to refuse repeats and count them. */
+  asked: string[];
 };
 
 /** One reply as it happened: what goes into history, and whether it ended the task. */
@@ -82,6 +89,7 @@ export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd>
     doneRefusals: 0,
     plainEndings: 0,
     sentAny: false,
+    asked: [],
   };
   try {
     deps.signal.throwIfAborted();
@@ -198,6 +206,8 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
   };
   const started = performance.now();
   let sentThisReply = false;
+  /** Asked once the stream is closed, so no connection stays open while the user thinks. */
+  let question: ToolCall | null = null;
 
   deps.onEvent({ type: "planning", turn: task.turns });
   try {
@@ -241,6 +251,14 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
           });
         break; // done ends the reply, accepted or not
       }
+      if (call.name === "ask_user") {
+        question = call;
+        deps.trace?.({
+          type: "reply.boundary",
+          data: { turn: task.turns, callId: call.id, reason: "asked" },
+        });
+        break; // anything planned after the question was planned without its answer
+      }
       if (deps.signal.aborted) {
         reply.calls.push({ call, result: SKIP_STOPPED });
         break;
@@ -278,7 +296,21 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
     cutReply.abort();
     deps.onEvent({ type: "reply", turn: task.turns, ms: performance.now() - started });
   }
+  if (question !== null)
+    reply.calls.push({ call: question, result: await ask(task, deps, question) });
   return reply;
+}
+
+/** A pause that arrived first wins; nothing awaits between this check and the question showing. */
+async function ask(task: Task, deps: LoopDeps, call: ToolCall): Promise<string> {
+  if (deps.signal.aborted) return SKIP_STOPPED;
+  if (deps.steering?.paused) return NOT_ASKED_PAUSED;
+  return askUser(call, task.asked, {
+    asker: deps.asker,
+    runner: deps.runner,
+    signal: deps.signal,
+    ...(deps.trace ? { trace: deps.trace } : {}),
+  });
 }
 
 /** The rest of the reply was planned before this result was known. */
