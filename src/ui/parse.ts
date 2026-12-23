@@ -1,4 +1,4 @@
-import type { LayoutRequest, UiCommand } from "./models.js";
+import { SURFACE_SIZES, type DragRequest, type LayoutRequest, type UiCommand } from "./models.js";
 
 const MAX_COMMAND_LENGTH = 8_000;
 
@@ -49,13 +49,30 @@ export function parseCommand(value: unknown): UiCommand {
 
 export function parseLayout(value: unknown): LayoutRequest {
   const input = object(value);
-  const { size, stage, transition } = input;
-  if (size !== "compact" && size !== "acting" && size !== "input" && size !== "expanded") {
-    throw new Error("Unknown surface size.");
-  }
+  const { stage, transition } = input;
+  const size = SURFACE_SIZES.find((known) => known === input.size);
+  if (!size) throw new Error("Unknown surface size.");
   if (stage !== "prepare" && stage !== "settled") throw new Error("Invalid layout stage.");
   if (typeof transition !== "number" || !Number.isSafeInteger(transition) || transition < 0) {
     throw new Error("Invalid layout transition.");
   }
   return { size, stage, transition };
+}
+
+export function parseDrag(value: unknown): DragRequest {
+  const input = object(value);
+  if (input.stage === "move" || input.stage === "end") return { stage: input.stage };
+  if (input.stage !== "start") throw new Error("Invalid drag stage.");
+  const surface = object(input.surface);
+  return {
+    stage: "start",
+    surface: { width: length(surface.width), height: length(surface.height) },
+  };
+}
+
+function length(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error("Invalid surface size.");
+  }
+  return value;
 }

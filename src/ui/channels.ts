@@ -3,5 +3,7 @@ export const UI_CHANNELS = {
   state: "kestrel:state",
   getState: "kestrel:get-state",
   layout: "kestrel:layout",
+  drag: "kestrel:drag",
+  corner: "kestrel:corner",
   hitTest: "kestrel:hit-test",
 } as const;

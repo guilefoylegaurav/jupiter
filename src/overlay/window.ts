@@ -13,17 +13,11 @@ import {
 import { DEFAULT_GEMINI_MODEL } from "../model/gemini.js";
 import { parsePermissionMode } from "../policy/decide.js";
 import { UI_CHANNELS } from "../ui/channels.js";
-import type { CommandReply, LayoutRequest, SurfaceSize } from "../ui/models.js";
-import { parseCommand, parseLayout } from "../ui/parse.js";
+import type { CommandReply } from "../ui/models.js";
+import { parseCommand, parseDrag, parseLayout } from "../ui/parse.js";
+import { OverlayPlacement } from "./placement.js";
 import { OverlaySession } from "./session.js";
 
-const SIZES: Record<SurfaceSize, { width: number; height: number }> = {
-  compact: { width: 116, height: 120 },
-  acting: { width: 352, height: 128 },
-  input: { width: 424, height: 364 },
-  expanded: { width: 424, height: 444 },
-};
-const DESKTOP_MARGIN = 24;
 let overlay: BrowserWindow | null = null;
 
 /** One persistent native panel. No model or helper capability is exposed to its renderer. */
@@ -33,12 +27,7 @@ export async function startOverlay(): Promise<void> {
     return;
   }
   Menu.setApplicationMenu(null);
-  const workArea = screen.getPrimaryDisplay().workArea;
-  const size = SIZES.compact;
   const window = new BrowserWindow({
-    ...size,
-    x: workArea.x + workArea.width - size.width - DESKTOP_MARGIN,
-    y: workArea.y + workArea.height - size.height - DESKTOP_MARGIN,
     show: false,
     frame: false,
     transparent: true,
@@ -63,6 +52,9 @@ export async function startOverlay(): Promise<void> {
     },
   });
   overlay = window;
+  const placement = new OverlayPlacement(window, (corner) => {
+    window.webContents.send(UI_CHANNELS.corner, corner);
+  });
   window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   window.setIgnoreMouseEvents(true, { forward: true });
 
@@ -80,8 +72,8 @@ export async function startOverlay(): Promise<void> {
     },
   });
   protectRenderer(window);
-  registerBridge(window, session, rendererURL);
-  registerLifecycle(window, session);
+  registerBridge(window, session, placement, rendererURL);
+  registerLifecycle(window, session, placement);
   await window.loadFile(rendererPath);
   window.showInactive();
 }
@@ -120,9 +112,12 @@ function protectRenderer(window: BrowserWindow): void {
   });
 }
 
-function registerBridge(window: BrowserWindow, session: OverlaySession, rendererURL: string): void {
-  let latestTransition = -1;
-  let requestedSize: SurfaceSize = "compact";
+function registerBridge(
+  window: BrowserWindow,
+  session: OverlaySession,
+  placement: OverlayPlacement,
+  rendererURL: string,
+): void {
   const trusted = (event: IpcMainInvokeEvent): void => {
     if (
       event.sender !== window.webContents ||
@@ -189,35 +184,19 @@ function registerBridge(window: BrowserWindow, session: OverlaySession, renderer
   });
   ipcMain.handle(UI_CHANNELS.layout, (event, input: unknown) => {
     trusted(event);
-    const request = parseLayout(input);
-    if (request.stage === "prepare") {
-      if (request.transition < latestTransition) return;
-      latestTransition = request.transition;
-      requestedSize = request.size;
-    } else if (request.transition !== latestTransition || request.size !== requestedSize) return;
-    resizeSurface(window, request);
+    placement.layout(parseLayout(input));
+  });
+  ipcMain.handle(UI_CHANNELS.drag, (event, input: unknown) => {
+    trusted(event);
+    placement.dragSurface(parseDrag(input));
   });
 }
 
-function resizeSurface(window: BrowserWindow, request: LayoutRequest): void {
-  const bounds = window.getBounds();
-  const target = SIZES[request.size];
-  const width = request.stage === "prepare" ? Math.max(bounds.width, target.width) : target.width;
-  const height =
-    request.stage === "prepare" ? Math.max(bounds.height, target.height) : target.height;
-  const workArea = screen.getDisplayMatching(bounds).workArea;
-  const next = {
-    width: Math.min(width, workArea.width),
-    height: Math.min(height, workArea.height),
-    x: bounds.x + bounds.width - width,
-    y: bounds.y + bounds.height - height,
-  };
-  next.x = Math.max(workArea.x, Math.min(next.x, workArea.x + workArea.width - next.width));
-  next.y = Math.max(workArea.y, Math.min(next.y, workArea.y + workArea.height - next.height));
-  window.setBounds(next);
-}
-
-function registerLifecycle(window: BrowserWindow, session: OverlaySession): void {
+function registerLifecycle(
+  window: BrowserWindow,
+  session: OverlaySession,
+  placement: OverlayPlacement,
+): void {
   let quitting = false;
   let cleaned = false;
   app.on("before-quit", (event) => {
@@ -257,21 +236,7 @@ function registerLifecycle(window: BrowserWindow, session: OverlaySession): void
     app.quit();
   });
   const clamp = (): void => {
-    if (!window.isDestroyed()) {
-      const view = session.snapshot.view.kind;
-      resizeSurface(window, {
-        size:
-          view === "rest"
-            ? "compact"
-            : view === "acting"
-              ? "acting"
-              : view === "input"
-                ? "input"
-                : "expanded",
-        stage: "settled",
-        transition: 0,
-      });
-    }
+    if (!window.isDestroyed()) placement.displayChanged();
   };
   screen.on("display-removed", clamp);
   screen.on("display-metrics-changed", clamp);

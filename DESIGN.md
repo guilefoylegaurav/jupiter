@@ -34,19 +34,19 @@
 
 ## Q: How does the bubble morph and animate?
 
-**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. Use CSS/SVG for the inner activity arc; do not animate the context ring as an activity spinner. Start with an approximately 56 px bubble and 320-400 px expanded surface, bounded by the available display work area. These are starting dimensions, not fixed requirements.
+**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. While a run is active, an arc circles the bubble's edge; the separate dotted context ring is never animated. While the model is thinking, the chevron also flashes and the status bubble is hidden. The bubble is 56 px and panels are 380 px wide; a result is as tall as its text, up to 560 px, and scrolls only beyond that.
 
 **Flow:** Fade old content -> transform the anchored surface -> reveal new content. Reduced motion removes rotation and spatial transitions without hiding status or controls. Animation completion never gates permission, execution, or Stop.
 
 ## Q: How does Electron host and position it?
 
-**A:** Use one frameless, transparent, always-on-top, programmatically sized `BrowserWindow`; evaluate macOS panel behavior on the real desktop. Keep a stable bottom-right surface anchor by default, clamp bounds to the current display work area, and reposition after display changes. Grow native bounds before expansion; shrink only after contraction. Ignore stale transition completions when newer state has arrived.
+**A:** Use one frameless, transparent, always-on-top, programmatically sized `BrowserWindow`; evaluate macOS panel behavior on the real desktop. Start at the bottom right. `overlay/placement.ts` owns the bubble's position and opens panels from it towards the centre of the screen, so opening and closing never move it. Panel height is limited to the room on that side; clamp to the display work area and reposition after display changes. Grow native bounds before expansion; shrink only after contraction. Ignore stale transition completions when newer state has arrived.
 
 **Flow:** Text input opens -> main process enlarges bounds without moving the anchor -> renderer morphs -> focus input on explicit user interaction.
 
 ## Q: How do dragging, focus, and click-through work?
 
-**A:** Provide a dedicated drag affordance that does not overlap buttons or text fields. Clicking to open input must remain distinguishable from dragging. Status updates must not steal keyboard focus. Keep the selected target independent of Kestrel's own focus. Transparent native regions can block other apps: keep bounds tight and explicitly verify unused-area hit handling; CSS `pointer-events: none` does not provide native click-through.
+**A:** Drag the bubble itself, also during a run, or an open panel's header. A press that moves less than 4 px is a click. This is not a native drag region, because macOS would swallow the bubble's clicks: the renderer reports the gesture and main moves the window. Status updates must not steal keyboard focus. Keep the selected target independent of Kestrel's own focus. Transparent native regions can block other apps: keep bounds tight and explicitly verify unused-area hit handling; CSS `pointer-events: none` does not provide native click-through.
 
 **Example:** Dragging moves the overlay; clicking Stop cancels work instead of dragging it. Clicking Kestrel does not make Kestrel the agent's target.
 
@@ -100,7 +100,7 @@
 
 ## Q: How are completion, errors, and dismissals presented?
 
-**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. The initial named presentation policy collapses short successes after 12 seconds, pausing while focused or hovered; longer results remain available. Required decisions, errors, and uncertainty remain until acknowledged or cancelled. Collapse only changes presentation, not conversation or execution state.
+**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. Every result, including failures and uncertain delivery, collapses after 15 seconds (user decision, 2026-12-23). Moving the pointer over it pauses this, and the 15 seconds restart when the pointer leaves. Pending approvals never time out. Collapse only changes presentation, not conversation or execution state.
 
 **Example:** "Stopped; text delivery is uncertain" is not shown as a successful edit and offers no automatic resend.
 

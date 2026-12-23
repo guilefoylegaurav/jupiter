@@ -75,17 +75,27 @@ export type UiCommand =
   | { type: "approve"; runId: string; approvalId: string; choice: ApprovalChoice };
 
 export type CommandReply = { ok: true } | { ok: false; message: string };
-export type SurfaceSize = "compact" | "acting" | "input" | "expanded";
+export const SURFACE_SIZES = ["compact", "acting", "input", "expanded", "result"] as const;
+export type SurfaceSize = (typeof SURFACE_SIZES)[number];
 export type LayoutRequest = {
   size: SurfaceSize;
   stage: "prepare" | "settled";
   transition: number;
 };
 
+/** The window corner that holds the bubble; panels grow away from it. */
+export type Corner = { x: "left" | "right"; y: "top" | "bottom" };
+
+/** Main reads the cursor itself. `surface` is the visible size to keep on screen. */
+export type DragRequest =
+  { stage: "start"; surface: { width: number; height: number } } | { stage: "move" | "end" };
+
 export type KestrelBridge = {
   command(command: UiCommand): Promise<CommandReply>;
   getState(): Promise<UiState>;
   subscribe(listener: (state: UiState) => void): () => void;
   layout(request: LayoutRequest): Promise<void>;
+  drag(request: DragRequest): Promise<void>;
+  onCorner(listener: (corner: Corner) => void): () => void;
   setInteractive(interactive: boolean): Promise<void>;
 };

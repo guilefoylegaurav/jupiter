@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 
-import type { KestrelBridge, SurfaceSize } from "../ui/models.js";
+import type { Corner, KestrelBridge, SurfaceSize } from "../ui/models.js";
 
 export const SURFACE_MORPH_SECONDS = 0.26;
 const BOUNDS_RELEASE_DELAY_MS = SURFACE_MORPH_SECONDS * 1000 + 100;
@@ -9,10 +9,13 @@ const BOUNDS_RELEASE_DELAY_MS = SURFACE_MORPH_SECONDS * 1000 + 100;
 /** A presentation handshake: native bounds grow first and shrink after the morph. */
 export function useSurface(bridge: KestrelBridge, desired: SurfaceSize) {
   const [size, setSize] = useState<SurfaceSize>("compact");
+  const [corner, setCorner] = useState<Corner>({ x: "right", y: "bottom" });
   const [error, setError] = useState<string | null>(null);
   const sequence = useRef(0);
   const ready = useRef(false);
   const reduced = useReducedMotion();
+
+  useEffect(() => bridge.onCorner(setCorner), [bridge]);
 
   const settled = useCallback(() => {
     if (!ready.current) return;
@@ -61,20 +64,26 @@ export function useSurface(bridge: KestrelBridge, desired: SurfaceSize) {
         setError("Overlay hit handling failed.");
       });
     };
-    const move = (event: MouseEvent): void => {
+    const locate = (event: MouseEvent): void => {
       const element = document.elementFromPoint(event.clientX, event.clientY);
       update(Boolean(element?.closest("[data-hit]")));
     };
-    const leave = (): void => {
-      update(false);
+    // While a button is held the window must keep receiving the drag, wherever the pointer is.
+    const move = (event: MouseEvent): void => {
+      if (event.buttons === 0) locate(event);
+    };
+    const leave = (event: MouseEvent): void => {
+      if (event.buttons === 0) update(false);
     };
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseleave", leave);
+    document.addEventListener("mouseup", locate);
     return () => {
       document.removeEventListener("mousemove", move);
       document.removeEventListener("mouseleave", leave);
+      document.removeEventListener("mouseup", locate);
     };
   }, [bridge]);
 
-  return { size, reduced, error };
+  return { size, corner, reduced, error };
 }

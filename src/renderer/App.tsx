@@ -1,56 +1,45 @@
-import { CaretUpIcon, DotsSixIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
+import { CaretUpIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay } from "./Display.js";
 import { useBackend } from "./use-backend.js";
+import { useDrag } from "./use-drag.js";
 import { useHeldActivity } from "./use-held-activity.js";
+import { useResultDismiss } from "./use-result-dismiss.js";
 import { SURFACE_MORPH_SECONDS, useSurface } from "./use-surface.js";
 import { activityText, namesItsApp, visible } from "./wording.js";
 
-/** Routine short successes can recede; decisions, errors, and uncertainty never time out. */
-const SUCCESS_DISMISS_MS = 12_000;
+/** A result is as tall as its text, up to the shared maximum; the others are fixed. */
+const PANEL_HEIGHT: Partial<Record<SurfaceSize, string>> = {
+  input: "min(316px, calc(100vh - 48px))",
+  expanded: "min(396px, calc(100vh - 48px))",
+  result: "auto",
+};
 
 export function App({ bridge }: { bridge: KestrelBridge }) {
   const { state, error, send } = useBackend(bridge);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const engaged = hovered || focused;
   const desired: SurfaceSize =
     !state || state.view.kind === "rest"
-      ? "compact"
-      : state.view.kind === "acting"
+      ? // A message beside the bubble needs the wider window.
+        error
         ? "acting"
-        : state.view.kind === "input"
-          ? "input"
-          : "expanded";
+        : "compact"
+      : state.view.kind === "approval"
+        ? "expanded"
+        : state.view.kind;
   const surface = useSurface(bridge, desired);
   const activity = useHeldActivity(state?.view.kind === "acting" ? state.view.activity : null);
 
-  useEffect(() => {
-    setFocused(Boolean(document.activeElement?.closest(".surface")));
-  }, [state?.view.kind]);
-
-  useEffect(() => {
-    const view = state?.view;
-    if (
-      view?.kind !== "result" ||
-      view.outcome !== "success" ||
-      engaged ||
-      view.message.length > 220
-    )
-      return;
-    const timer = window.setTimeout(() => void send({ type: "collapse" }), SUCCESS_DISMISS_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [engaged, send, state?.view]);
+  const collapse = useCallback(() => void send({ type: "collapse" }), [send]);
+  const reading = useResultDismiss(state?.view.kind === "result", collapse);
+  const drag = useDrag(bridge);
 
   if (!state) return null;
   const { view } = state;
-  const expanded = surface.size === "expanded" || surface.size === "input";
+  const expanded = surface.size !== "compact" && surface.size !== "acting";
   const active = view.kind === "acting" || view.kind === "approval";
   const stop = (): void => {
     if (active) void send({ type: "stop", runId: view.runId });
@@ -58,31 +47,35 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
   const issue = error ?? surface.error;
   const stopping = view.kind === "acting" && view.activity.kind === "stopping";
   const status = activity ? activityText(activity) : "";
+  // The bubble itself shows thinking; an error takes the status text's place.
+  const thinking = view.kind === "acting" && activity?.kind === "thinking";
+  const showsStatus = status !== "" && !thinking && !issue;
   const app =
     view.kind === "acting" && activity && !namesItsApp(activity) ? view.target?.app : undefined;
   const statusApp = app === undefined ? null : visible(app);
 
   return (
     <main
-      className={`overlay ${expanded ? "is-expanded" : ""}`}
+      className={`overlay at-${surface.corner.x} at-${surface.corner.y}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (active) stop();
-        else void send({ type: "collapse" });
+        else collapse();
       }}
     >
-      <div className="drag-handle" data-hit title="Drag Kestrel" aria-hidden="true">
-        <DotsSixIcon size={17} />
-      </div>
-      {view.kind === "acting" && (
-        <div className="acting-status" data-hit>
+      {view.kind === "acting" && !expanded && (
+        <div
+          className={`acting-status ${showsStatus ? "" : "sr-only"}`}
+          data-hit={showsStatus || undefined}
+          title={[statusApp, status].filter(Boolean).join(" · ")}
+        >
           {statusApp && <span className="acting-app">{statusApp}</span>}
-          <span role="status" aria-live="polite">
+          <span className="acting-step" role="status" aria-live="polite">
             {status}
           </span>
         </div>
       )}
-      {view.kind === "acting" && (
+      {view.kind === "acting" && !expanded && (
         <button
           className="orb-stop"
           data-hit
@@ -96,15 +89,14 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       )}
       <motion.section
         layout
+        // Changing corner moves the window too, so only a change of shape is animated.
+        layoutDependency={surface.size}
         data-hit
-        className={`surface ${expanded ? "panel" : "orb"} ${view.kind === "acting" ? "is-acting" : ""}`}
+        className={`surface ${expanded ? "panel" : "orb"} ${thinking ? "is-thinking" : ""}`}
         style={{
           width: expanded ? "min(380px, calc(100vw - 40px))" : 56,
-          height: expanded
-            ? surface.size === "input"
-              ? "min(316px, calc(100vh - 48px))"
-              : "min(396px, calc(100vh - 48px))"
-            : 56,
+          height: expanded ? PANEL_HEIGHT[surface.size] : 56,
+          maxHeight: "min(560px, calc(100vh - 48px))",
           borderRadius: expanded ? 22 : 28,
         }}
         transition={
@@ -114,52 +106,45 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                 layout: { duration: SURFACE_MORPH_SECONDS, ease: [0.2, 0.8, 0.2, 1] },
               }
         }
-        onMouseEnter={() => {
-          setHovered(true);
-        }}
-        onMouseLeave={() => {
-          setHovered(false);
-        }}
-        onFocusCapture={() => {
-          setFocused(true);
-        }}
-        onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
-        }}
+        {...reading}
       >
         {!expanded && (
           <>
             <ContextRing state={state} />
+            {view.kind === "acting" && <span className="activity-arc" />}
             <button
               className="orb-button"
-              disabled={active}
-              onClick={() => void send({ type: "open" })}
+              aria-disabled={active}
+              onPointerDown={drag.onPointerDown}
+              onClick={() => {
+                if (!active && !drag.wasDragged()) void send({ type: "open" });
+              }}
               aria-label="Open Kestrel command input"
               title={
                 view.kind === "acting"
                   ? [statusApp, status].filter(Boolean).join(" · ")
-                  : "Kestrel · Click to give a command · Context usage unavailable"
+                  : "Kestrel · Click to give a command, drag to move · Context usage unavailable"
               }
             >
-              {view.kind === "acting" ? (
-                <span className="activity-orbit">
-                  <span />
-                  <CaretUpIcon size={23} weight="bold" />
-                </span>
-              ) : (
-                <CaretUpIcon size={26} weight="bold" />
-              )}
+              <CaretUpIcon size={26} weight="bold" />
             </button>
           </>
         )}
         {expanded && (
           <motion.div
-            className="panel-content"
+            className={`panel-content ${view.kind === "result" ? "fits-text" : ""}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: surface.reduced ? 0 : 0.15, delay: surface.reduced ? 0 : 0.08 }}
           >
-            <header className="panel-header">
+            <header
+              className="panel-header"
+              onPointerDown={drag.onPointerDown}
+              onMouseDown={(event) => {
+                // Moving the panel must not take the caret out of the command field.
+                event.preventDefault();
+              }}
+            >
               <div className="wordmark">
                 <CaretUpIcon size={18} weight="bold" />
                 <span>kestrel</span>
@@ -181,7 +166,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                 aria-label={
                   active ? "Stop run" : view.kind === "input" ? "Cancel input" : "Collapse Kestrel"
                 }
-                onClick={active ? stop : () => void send({ type: "collapse" })}
+                onClick={active ? stop : collapse}
               >
                 <XIcon size={15} />
               </button>

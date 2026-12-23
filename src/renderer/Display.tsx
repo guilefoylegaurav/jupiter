@@ -97,11 +97,13 @@ export function ResultDisplay({ view, send }: { view: Result; send: Send }) {
     view.outcome === "success" ? CheckIcon : view.outcome === "stopped" ? SquareIcon : WarningIcon;
   return (
     <div className={`panel-body result result-${view.outcome}`}>
-      <div className="state-symbol">
-        <Icon size={25} weight={view.outcome === "stopped" ? "fill" : "regular"} />
+      <div className="result-heading">
+        <div className="state-symbol">
+          <Icon size={18} weight={view.outcome === "stopped" ? "fill" : "regular"} />
+        </div>
+        <h1>{HEADINGS[view.outcome]}</h1>
+        {view.target && <p className="target-caption">{visible(view.target.app)}</p>}
       </div>
-      <h1>{HEADINGS[view.outcome]}</h1>
-      <p className="target-caption">{view.target?.app ?? "Kestrel"}</p>
       <div className="result-message" role="status">
         {visible(view.message)}
       </div>
@@ -113,7 +115,6 @@ export function ResultDisplay({ view, send }: { view: Result; send: Send }) {
           Dismiss
         </button>
       </div>
-      <p className="decision-note">New run clears history, not changes made in the app.</p>
     </div>
   );
 }
