@@ -36,7 +36,7 @@ type Selection = {
 };
 
 /** Reading a candidate window stays in the background; only acting in it brings it forward. */
-const INPUT_TOOLS = new Set(["click", "type", "key"]);
+const INPUT_TOOLS = new Set(["click", "double_click", "type", "key"]);
 
 /** One run's inventory references, selected window, and per-app allowance state. */
 export class DesktopRunner implements ActionRunner {

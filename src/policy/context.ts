@@ -45,6 +45,29 @@ export function contextText(context: LocalContext): string {
   return contextNames(context).join("\n");
 }
 
+/**
+ * A focused scroll area with nothing readable inside: an editor that draws its own document
+ * and hides it from accessibility, like Pages. Typed text cannot be observed there.
+ */
+export function isEditorSurface(snapshot: WindowSnapshot, node: SnapshotNode): boolean {
+  return (
+    node.role === "scroll" &&
+    node.states.includes("focused") &&
+    !snapshot.nodes.some((child) => child.parent === node.i)
+  );
+}
+
+/** The web page an item belongs to; null for the browser's own controls and native apps. */
+export function webAncestor(snapshot: WindowSnapshot, node: SnapshotNode): SnapshotNode | null {
+  const byIndex = new Map(snapshot.nodes.map((item) => [item.i, item]));
+  let current = node.parent === null ? undefined : byIndex.get(node.parent);
+  while (current) {
+    if (current.role === "web") return current;
+    current = current.parent === null ? undefined : byIndex.get(current.parent);
+  }
+  return null;
+}
+
 export function isTextEntry(node: SnapshotNode): boolean {
   return (
     ["field", "textarea", "search", "password", "combo"].includes(node.role) ||

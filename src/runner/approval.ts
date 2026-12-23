@@ -33,6 +33,7 @@ const ROLE_WORDS = new Map([
   ["heading", "heading"],
   ["text", "text"],
   ["image", "image"],
+  ["scroll", "scroll area"],
 ]);
 
 export function approvalRequest(options: {
@@ -88,8 +89,8 @@ function approvalStep(
   node: SnapshotNode | null,
 ): ApprovalStep {
   const control = node ? describeControl(node) : null;
-  if (action.tool === "click") {
-    return { kind: "click", control: control ?? { label: null, role: "control" } };
+  if (action.tool === "click" || action.tool === "double_click") {
+    return { kind: action.tool, control: control ?? { label: null, role: "control" } };
   }
   if (action.tool === "type") return { kind: "type", text: action.text, control };
   return { kind: "key", key: action.combo.trim().toLowerCase(), repeat: action.repeat, control };

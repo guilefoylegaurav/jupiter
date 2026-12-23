@@ -101,6 +101,7 @@ function controlName(control: ApprovalControl): string {
 /** A question built from the step, like `Click “Save”?` or `Press Return in “Message”?`. */
 export function approvalHeading(step: ApprovalStep): string {
   if (step.kind === "click") return `Click ${controlName(step.control)}?`;
+  if (step.kind === "double_click") return `Double-click ${controlName(step.control)}?`;
   if (step.kind === "type") {
     return step.control ? `Type into ${controlName(step.control)}?` : "Type this text?";
   }

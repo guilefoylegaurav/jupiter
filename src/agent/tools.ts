@@ -24,10 +24,17 @@ const CLICK: ToolSpec = {
   },
 };
 
+const DOUBLE_CLICK: ToolSpec = {
+  name: "double_click",
+  description:
+    "Double-click an item to open it: a photo in a grid, a file or folder, a row in a list. In Mac apps a single click on these often only selects them. Use click for buttons, links and menus.",
+  parameters: CLICK.parameters,
+};
+
 const TYPE: ToolSpec = {
   name: "type",
   description:
-    "Type plain single-line text. With id, into that field; without id, into the uniquely observed focused field. It may replace existing text. Multiline/control-character typing is the user's step with this helper.",
+    "Type plain text. With id, into that field; without id, into the uniquely observed focused field. It INSERTS at the caret and keeps the existing text (only selected text is replaced), so send only the new text, never the text already there. Line breaks work only in a textarea or an empty focused scroll area, usually after asking the user; elsewhere, and for tabs, typing them is the user's step. An editor may continue lists by itself after a line break.",
   parameters: {
     type: "object",
     properties: { text: { type: "string" }, id: ITEM_ID },
@@ -80,7 +87,7 @@ const DONE: ToolSpec = {
 };
 
 /** Every tool, for every turn; the list never changes, so the prompt prefix stays cacheable. */
-export const TOOLS: ToolSpec[] = [CLICK, TYPE, KEY, READ, DONE];
+export const TOOLS: ToolSpec[] = [CLICK, DOUBLE_CLICK, TYPE, KEY, READ, DONE];
 
 /** The salvage call's only tool. */
 export const DONE_ONLY: ToolSpec[] = [DONE];

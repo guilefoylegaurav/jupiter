@@ -58,11 +58,12 @@ export type Expect = { role: string; name: string; ctx: string };
 /**
  * One input. `expect` comes from the read the action was planned from. For an item:
  * `press` is its accessibility press; `click` is Hush's routing (focus, then Space, for a
- * Chromium button); `click_point` is one pointer click at its centre, after the helper checks
+ * Chromium button); `click_point` is a pointer click (or double-click) at its centre, after the helper checks
  * the point is visible and not covered by another clickable item.
  */
 export type ActInput =
-  | { op: "press" | "click" | "click_point"; id: string; expect: Expect }
+  | { op: "press" | "click"; id: string; expect: Expect }
+  | { op: "click_point"; id: string; expect: Expect; count: 1 | 2 }
   | { op: "type"; text: string; id: string; expect: Expect }
   | { op: "type"; text: string; id: null; expect: null }
   /**

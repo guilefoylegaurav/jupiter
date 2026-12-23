@@ -284,6 +284,7 @@ function windowText(snapshot: WindowSnapshot): string {
 /** For the model: IDs only; screen text reaches it only inside screen boundaries. */
 function receipt(action: Exclude<Action, { tool: "read" }>): string {
   if (action.tool === "click") return `clicked ${action.id}`;
+  if (action.tool === "double_click") return `double-clicked ${action.id}`;
   if (action.tool === "type") {
     return `typed ${JSON.stringify(action.text)}${action.id ? ` into ${action.id}` : ""}`;
   }

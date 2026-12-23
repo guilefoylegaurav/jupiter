@@ -39,9 +39,11 @@ function question(request: ApprovalRequest): string {
   const action =
     step.kind === "click"
       ? `Click${control}`
-      : step.kind === "type"
-        ? `Type ${quote(step.text)}${control ? ` into${control}` : ""}`
-        : `Press ${quote(step.key)}${step.repeat > 1 ? ` ×${String(step.repeat)}` : ""}${control ? ` on${control}` : ""}`;
+      : step.kind === "double_click"
+        ? `Double-click${control}`
+        : step.kind === "type"
+          ? `Type ${quote(step.text)}${control ? ` into${control}` : ""}`
+          : `Press ${quote(step.key)}${step.repeat > 1 ? ` ×${String(step.repeat)}` : ""}${control ? ` on${control}` : ""}`;
   const where = request.where.length > 0 ? `\n  Near: ${request.where.map(quote).join(", ")}` : "";
   const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
   return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${where}${once}\n `;

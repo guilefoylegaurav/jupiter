@@ -6,6 +6,7 @@ import type { Parsed } from "../agent/tools.js";
 export type Action =
   | { tool: "read" }
   | { tool: "click"; id: string }
+  | { tool: "double_click"; id: string }
   | { tool: "type"; text: string; id: string | null }
   | { tool: "key"; combo: string; repeat: number };
 
@@ -22,14 +23,18 @@ export function parseAction(call: ToolCall): Parsed<Action> {
     case "read":
       return { ok: true, value: { tool: "read" } };
     case "click":
-      if (!isItemId(args.id)) return fail("click needs an item ID from the selected window");
-      return { ok: true, value: { tool: "click", id: args.id } };
+    case "double_click":
+      if (!isItemId(args.id)) {
+        return fail(`${call.name} needs an item ID from the selected window`);
+      }
+      return { ok: true, value: { tool: call.name, id: args.id } };
     case "type": {
       if (typeof args.text !== "string" || args.text === "") return fail("type needs text");
       if (args.id !== undefined && !isItemId(args.id)) {
         return fail("type needs an item ID from the selected window");
       }
-      return { ok: true, value: { tool: "type", text: args.text, id: args.id ?? null } };
+      const text = args.text.replace(/\r\n?/g, "\n");
+      return { ok: true, value: { tool: "type", text, id: args.id ?? null } };
     }
     case "key": {
       if (typeof args.combo !== "string" || args.combo.trim() === "")

@@ -3,7 +3,13 @@
  * observed controls; no model-declared risk, DOM assumptions, or extra model call.
  */
 import type { ActInput, SnapshotNode, WindowSnapshot } from "../helper/models.js";
-import { contextText, describeLocalContext, isTextEntry } from "./context.js";
+import {
+  contextText,
+  describeLocalContext,
+  isEditorSurface,
+  isTextEntry,
+  webAncestor,
+} from "./context.js";
 import type { Assessment, LocalContext } from "./models.js";
 
 const PAYMENT =
@@ -30,6 +36,10 @@ const TERMINAL_PANE = /\b(terminal|shell|command prompt|powershell)\b/iu;
 /** Browser address bars and search boxes, by the field's own label only. */
 const ADDRESS_BAR =
   /\b(?:address and search bar|address bar|location bar|url bar|smart search field|enter (?:an? )?(?:web )?address|search)\b/iu;
+/** Chrome reads this keyboard hint out with every address suggestion; clicking opens it. */
+const SUGGESTION_HINT = /,?\s*press tab then enter to remove suggestion\.?/iu;
+/** Files that run something when opened. */
+const RUNNABLE = /\.(?:app|command|sh|tool|terminal|scpt|applescript|workflow|pkg|mpkg|dmg|jar)$/iu;
 const SUBMISSION = ["enter", "return"];
 
 export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): Assessment {
@@ -49,16 +59,20 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
       reason: "Typing into a password, code, or payment field is your step.",
     };
   }
-  if (input.op === "type" && hasControlCharacters(input.text)) {
-    return {
-      kind: "user-step",
-      reason:
-        "The helper cannot confine control characters or multiline typing to one field. Enter this text yourself.",
-    };
-  }
   const terminal =
     TERMINAL_APP.test(app) ||
     [target, ...context.ancestors].some((node) => TERMINAL_PANE.test(node.name ?? ""));
+  const editorSurface = isEditorSurface(snapshot, target);
+  if (input.op === "type" && hasControlCharacters(input.text)) {
+    const multilineField = !terminal && (target.role === "textarea" || editorSurface);
+    if (!multilineField || hasControlCharacters(input.text.replaceAll("\n", ""))) {
+      return {
+        kind: "user-step",
+        reason:
+          "Line breaks can only be typed into a large text area, and other control characters not at all. Enter this text yourself.",
+      };
+    }
+  }
   if (
     terminal &&
     target.role !== "search" &&
@@ -69,14 +83,37 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
       reason: "This input goes to a terminal or shell.",
     };
   }
-  if (input.op === "type") return assessTyping(context);
+  if (input.op === "type") {
+    if (editorSurface) return unclear("This editing area doesn’t show its text to Kestrel.");
+    return input.text.includes("\n") ? assessMultiline(context) : assessTyping(context);
+  }
   if (input.op === "key" && SUBMISSION.includes(input.combo.toLowerCase())) {
     return assessSubmission(context);
   }
   if (input.op === "key") return assessNavigation(input, target);
+  const opens = input.op === "click_point" && input.count === 2;
+  if (opens && [name, target.value?.trim() ?? ""].some((label) => RUNNABLE.test(label))) {
+    return unclear("Opening this file may run a program.");
+  }
   if (isTextEntry(target))
     return { kind: "routine", reason: "Focus an input field without typing." };
+  if (target.role === "text" && target.name && addressBarFocused(snapshot)) {
+    const label = target.name.replace(SUGGESTION_HINT, "");
+    return assessActivation({ ...context, target: { ...target, name: label } });
+  }
   return assessActivation(context);
+}
+
+/** Chrome's suggestions show only then, and a page cannot give the address bar focus itself. */
+function addressBarFocused(snapshot: WindowSnapshot): boolean {
+  return snapshot.nodes.some(
+    (node) =>
+      node.role === "field" &&
+      !node.dup &&
+      node.states.includes("focused") &&
+      ADDRESS_BAR.test(node.name ?? "") &&
+      webAncestor(snapshot, node) === null,
+  );
 }
 
 function assessTyping(context: LocalContext): Assessment {
@@ -94,6 +131,16 @@ function assessTyping(context: LocalContext): Assessment {
   return {
     kind: "routine",
     reason: "Edit an ordinary field; the app may observe or autosave typing.",
+  };
+}
+
+/** The helper types a line break as Return, so it carries the same risk as pressing it. */
+function assessMultiline(context: LocalContext): Assessment {
+  const submission = assessSubmission(context);
+  if (submission.kind !== "change") return submission;
+  return {
+    ...submission,
+    reason: "Line breaks are typed as Return, which may send what’s in the field.",
   };
 }
 

@@ -13,6 +13,7 @@ export type ApprovalControl = { label: string | null; role: string };
 
 export type ApprovalStep =
   | { kind: "click"; control: ApprovalControl }
+  | { kind: "double_click"; control: ApprovalControl }
   /** `text` is exactly what would be typed. */
   | { kind: "type"; text: string; control: ApprovalControl | null }
   /** `key` is the requested combo, like "shift+tab"; presentation names it. */
