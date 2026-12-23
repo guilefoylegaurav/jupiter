@@ -243,6 +243,54 @@ h1 {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.paused-listening {
+  right: 146px;
+  width: 230px;
+}
+.at-left .paused-listening {
+  right: auto;
+  left: 146px;
+}
+.listening-issue {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--danger);
+}
+.heard-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.heard-line .wave {
+  flex-shrink: 0;
+  height: 18px;
+  color: var(--accent);
+}
+.heard-line > span:last-child {
+  overflow-wrap: anywhere;
+}
+.heard-line.has-words {
+  color: var(--text);
+}
+.question-message {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.35px;
+  margin-bottom: 11px;
+}
+.decision > .heard-line {
+  margin-top: 8px;
+}
 .wave {
   display: flex;
   align-items: center;

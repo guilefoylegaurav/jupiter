@@ -1,10 +1,17 @@
-import { MicrophoneIcon, MicrophoneSlashIcon, XIcon } from "@phosphor-icons/react";
+import {
+  MicrophoneIcon,
+  MicrophoneSlashIcon,
+  PlayIcon,
+  SquareIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useRef, type RefObject } from "react";
 
-import type { UiState, UiView } from "../ui/models.js";
+import type { Heard, UiState, UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
 
 type ListeningView = Extract<UiView, { kind: "listening" }>;
+type PausedView = Extract<UiView, { kind: "paused" }>;
 
 /** Each bar's share of the loudness, so the wave is tallest in the middle. */
 const BARS = [0.45, 0.75, 1, 0.75, 0.45];
@@ -70,6 +77,80 @@ export function ListeningStatus({ view, onCancel }: { view: ListeningView; onCan
         <XIcon size={13} weight="bold" />
       </button>
     </>
+  );
+}
+
+/** A run paused while the microphone is on: what is heard steers it; no text box. */
+export function SpokenPause({
+  view,
+  issue,
+  send,
+}: {
+  view: PausedView;
+  issue: string | null;
+  send: Send;
+}) {
+  const { heard } = view;
+  const caption = heard?.ended
+    ? "Got it…"
+    : view.spoken
+      ? "Listening · Say nothing to carry on"
+      : "Paused · Say what should change";
+  return (
+    <>
+      <div className="acting-status listening-status paused-listening" data-hit>
+        <span className="acting-app" role="status">
+          {caption}
+        </span>
+        <span className="listening-text">
+          <span>{heard?.transcript || `Task: ${view.request}`}</span>
+        </span>
+        {issue && (
+          <span className="listening-issue" role="alert">
+            {issue}
+          </span>
+        )}
+      </div>
+      <button
+        className="orb-stop"
+        data-hit
+        onClick={() => void send({ type: "stop", runId: view.runId })}
+        aria-label="Stop run"
+        title="Stop run · or say “stop”"
+      >
+        <SquareIcon size={12} weight="fill" />
+      </button>
+      <button
+        className="orb-stop orb-pause"
+        data-hit
+        disabled={!view.ready || heard?.ended === true}
+        onClick={() => void send({ type: "steer", runId: view.runId, text: null })}
+        aria-label="Resume run"
+        title="Carry on with the same task · or say “continue”"
+      >
+        <PlayIcon size={12} weight="fill" />
+      </button>
+    </>
+  );
+}
+
+/** On a card, in place of the text box: what is being heard, or what can be said. */
+export function HeardLine({
+  heard,
+  level,
+  still,
+  prompt,
+}: {
+  heard: Heard | null;
+  level: RefObject<number>;
+  still: boolean;
+  prompt: string;
+}) {
+  return (
+    <div className={`heard-line ${heard?.transcript ? "has-words" : ""}`} role="status">
+      <Wave level={level} still={still || heard?.ended === true} />
+      <span>{heard?.transcript || prompt}</span>
+    </div>
   );
 }
 

@@ -5,7 +5,7 @@ import { useCallback } from "react";
 import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay } from "./Display.js";
-import { ListeningStatus, MicrophoneButton, Wave } from "./Listening.js";
+import { ListeningStatus, MicrophoneButton, SpokenPause, Wave } from "./Listening.js";
 import { PausedRun } from "./PausedRun.js";
 import { Question } from "./Question.js";
 import { useBackend } from "./use-backend.js";
@@ -34,7 +34,10 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
       : state.view.kind === "approval" || state.view.kind === "question"
         ? "expanded"
         : state.view.kind === "paused"
-          ? "input"
+          ? // With the microphone on, the pause is spoken to, not typed into.
+            state.microphone === "on"
+            ? "acting"
+            : "input"
           : state.view.kind === "listening"
             ? "acting"
             : state.view.kind;
@@ -56,6 +59,12 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
   };
   const issue = error ?? surface.error ?? state.voiceIssue;
   const listening = view.kind === "listening";
+  const spokenPause = view.kind === "paused" && !expanded;
+  // The bubble shows the wave whenever what is said is taken without the wake word.
+  const hearing = listening || spokenPause;
+  const heardEnded =
+    (listening && view.ended) || (view.kind === "paused" && view.heard?.ended === true);
+  const voice = state.microphone === "on" ? { level, still: surface.reduced === true } : null;
   const stopping = view.kind === "acting" && view.activity.kind === "stopping";
   const status = activity ? activityText(activity) : "";
   // The bubble itself shows thinking; an error takes the status text's place.
@@ -113,6 +122,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
         </button>
       )}
       {listening && !expanded && <ListeningStatus view={view} onCancel={collapse} />}
+      {view.kind === "paused" && !expanded && <SpokenPause view={view} issue={issue} send={send} />}
       <motion.section
         layout
         // Changing corner moves the window too, so only a change of shape is animated.
@@ -137,27 +147,25 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
         {!expanded && (
           <>
             <ContextRing state={state} />
-            {(view.kind === "acting" || (listening && view.ended)) && (
-              <span className="activity-arc" />
-            )}
+            {(view.kind === "acting" || heardEnded) && <span className="activity-arc" />}
             <button
               className="orb-button"
-              aria-disabled={active || listening}
+              aria-disabled={active || hearing}
               onPointerDown={drag.onPointerDown}
               onClick={() => {
-                if (!active && !listening && !drag.wasDragged()) void send({ type: "open" });
+                if (!active && !hearing && !drag.wasDragged()) void send({ type: "open" });
               }}
-              aria-label={listening ? "Kestrel is listening" : "Open Kestrel command input"}
+              aria-label={hearing ? "Kestrel is listening" : "Open Kestrel command input"}
               title={
                 view.kind === "acting"
                   ? [statusApp, status].filter(Boolean).join(" · ")
-                  : listening
+                  : hearing
                     ? "Listening"
                     : "Kestrel · Click to give a command, drag to move · Context usage unavailable"
               }
             >
-              {listening ? (
-                <Wave level={level} still={surface.reduced === true || view.ended} />
+              {hearing ? (
+                <Wave level={level} still={surface.reduced === true || heardEnded} />
               ) : (
                 <CaretUpIcon size={26} weight="bold" />
               )}
@@ -228,9 +236,9 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
             )}
             {view.kind === "paused" && <PausedRun view={view} error={issue} send={send} />}
             {view.kind === "question" && (
-              <Question key={view.questionId} view={view} error={issue} send={send} />
+              <Question key={view.questionId} view={view} error={issue} send={send} voice={voice} />
             )}
-            {view.kind === "approval" && <ApprovalDisplay view={view} send={send} />}
+            {view.kind === "approval" && <ApprovalDisplay view={view} send={send} voice={voice} />}
             {view.kind === "result" && <ResultDisplay view={view} send={send} />}
             <footer className="panel-footer">
               <div
@@ -251,7 +259,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
           </motion.div>
         )}
       </motion.section>
-      {issue && !expanded && !listening && (
+      {issue && !expanded && !hearing && (
         <p className="compact-error" data-hit role="alert">
           {issue}
         </p>

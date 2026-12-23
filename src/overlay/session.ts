@@ -13,13 +13,21 @@ import type { Approval, AskUser } from "../runner/models.js";
 import { errorText, traceModel, traceRunner } from "../trace/instrument.js";
 import type { TraceEvent } from "../trace/models.js";
 import { RunTrace } from "../trace/record.js";
-import type { Activity, UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
-import type { SpokenRequest } from "../voice/models.js";
+import type { Activity, Heard, UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
+import type { SpokenRequest, Trigger } from "../voice/models.js";
 import { VoiceInput } from "../voice/voice-input.js";
 import { currentWindow } from "./current-window.js";
+import { isStop, replyTo, UNHEARD, type RunTurn, type SpokenReply } from "./spoken.js";
 
 /** Long enough to read; it must not hide a run's status or stay beside the resting bubble. */
 const VOICE_ISSUE_MS = 15_000;
+/**
+ * A new card listens only after this long and then a quiet gap: chunks still queued from the
+ * renderer were spoken before it appeared, and speech spanning the start is dropped whole, so
+ * the end of "don't allow" cannot approve. Too short to matter: the card must be read first.
+ */
+const CARD_ARMING_MS = 500;
+const CARD_QUIET_MS = 300;
 
 type Options = {
   apiKey: string;
@@ -55,6 +63,10 @@ type PendingQuestion = {
   settle: (answer: Answer) => void;
 };
 
+/** A spoken request needs the wake word; everything said during a run does not. */
+type Turn = { kind: "request" } | RunTurn;
+type Expected = { trigger: Trigger; turn: Turn };
+
 /** Owns the overlay's helper, run, and pending decision; the renderer is a projection. */
 export class OverlaySession {
   private state: UiState;
@@ -70,6 +82,19 @@ export class OverlaySession {
   /** Desktop setup for the request being spoken; null once it is sent or dropped. */
   private spokenSetup: Promise<void> | null = null;
   private voiceIssueTimer: NodeJS.Timeout | undefined;
+  /** What the turn being spoken is for, fixed when it starts; null when none is. */
+  private turn: Turn | null = null;
+  /** The decision audio is being collected for; a change forgets everything heard. */
+  private heardFor: string | null = null;
+  private heardSince = 0;
+  /** A card's listening has passed its arming wait. */
+  private armed = false;
+  /** Words from a finished turn, kept because the user went on talking about the same thing. */
+  private earlier: { key: string; text: string } | null = null;
+  /** Counts the run's resumes, so a turn belongs to one pause only. */
+  private pauseNumber = 0;
+  /** A spoken instruction waiting for the paused run to be ready to take it. */
+  private spokenSteer: { runId: string; pause: number; text: string | null } | null = null;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly options: Options) {
@@ -98,7 +123,7 @@ export class OverlaySession {
       return;
     }
     if (command.type === "pause") {
-      this.pause(command.runId);
+      this.pause(command.runId, false);
       return;
     }
     if (command.type === "steer") {
@@ -175,7 +200,7 @@ export class OverlaySession {
   }
 
   /** The loop reports when nothing is running any more; until then the view is not ready. */
-  private pause(runId: string): void {
+  private pause(runId: string, spoken: boolean): void {
     const run = this.run;
     const { view } = this.state;
     if (run?.id !== runId || (view.kind !== "acting" && view.kind !== "approval")) {
@@ -183,7 +208,9 @@ export class OverlaySession {
     }
     if (run.stop.signal.aborted) throw new Error("That run is already stopping.");
     run.steering.request();
-    this.update({ view: { kind: "paused", runId, ready: false, request: run.request } });
+    this.update({
+      view: { kind: "paused", runId, ready: false, request: run.request, spoken, heard: null },
+    });
     this.approval?.settle("steered");
   }
 
@@ -193,9 +220,16 @@ export class OverlaySession {
     if (run?.id !== runId || view.kind !== "paused" || !view.ready) {
       throw new Error("Kestrel is not paused.");
     }
+    this.resumeRun(run, text);
+  }
+
+  /** Ends this pause: a turn heard for it is dropped, and no later reply can act on it. */
+  private resumeRun(run: ActiveRun, instruction: string | null): void {
+    this.pauseNumber += 1;
+    this.spokenSteer = null;
     // Leaving the paused view releases the keyboard, which must happen before anything runs.
     this.update({ view: actingView(run, { kind: "thinking" }) });
-    run.steering.resume(text);
+    run.steering.resume(instruction);
   }
 
   async close(): Promise<void> {
@@ -237,6 +271,8 @@ export class OverlaySession {
     this.contextStop?.abort();
     this.focusHint = null;
     this.spokenSetup = null;
+    this.turn = null;
+    this.earlier = null;
     this.voice?.reset();
     this.update({
       view: { kind: "rest" },
@@ -253,16 +289,39 @@ export class OverlaySession {
     let voice: VoiceInput | null = null;
     try {
       voice = await VoiceInput.open(this.options.apiKey, {
-        onWake: () => {
-          this.spokenSetup = this.openInput({ kind: "listening", transcript: "", ended: false });
+        onStart: () => {
+          this.startTurn();
         },
         onTranscript: (transcript) => {
           const { view } = this.state;
-          if (view.kind === "listening") this.update({ view: { ...view, transcript } });
+          if (!this.turnIsCurrent()) return;
+          if (this.turn?.kind === "request") {
+            if (view.kind === "listening") this.update({ view: { ...view, transcript } });
+            return;
+          }
+          this.hear({ transcript: joined(this.earlier?.text, transcript), ended: false });
         },
-        onRequest: (request) => void this.spoken(request),
-        onFailure: (message) => {
-          this.toRest(message);
+        onRequest: (request, held) => {
+          const turn = this.turn;
+          this.turn = null;
+          if (turn?.kind === "request") void this.spoken(request);
+          else if (turn) this.replySpoken(turn, request, held);
+        },
+        onFailure: (message, held) => {
+          const turn = this.turn;
+          this.turn = null;
+          if (turn?.kind === "request") {
+            this.toRest(message);
+            return;
+          }
+          // Audio held for a decision that has gone must not reach the next one.
+          if (!turn || !this.isCurrent(turn)) return;
+          // The run stays as it is, and a decision taken before this is dropped with it.
+          this.spokenSteer = null;
+          this.earlier = null;
+          this.hear(null);
+          this.update({ voiceIssue: message });
+          this.replay(held);
         },
       });
       if (!(await this.options.allowMicrophone())) {
@@ -286,20 +345,233 @@ export class OverlaySession {
     if (this.state.view.kind === "listening") this.toRest();
     this.voice.close();
     this.voice = null;
+    this.turn = null;
+    this.heardFor = null;
+    this.earlier = null;
+    this.hear(null);
     this.update({ microphone: "off", voiceIssue });
   }
 
-  /** Audio counts only when a new run could start, or while a request is being spoken. */
+  /** Sound collected for one decision never answers another, even before a turn starts. */
   audio(chunk: Float32Array): void {
     if (!this.voice) return;
-    const { kind } = this.state.view;
-    const canWake = !this.run && !this.contextWork && (kind === "rest" || kind === "result");
-    if (kind === "listening" || canWake) this.voice.push(chunk);
-    else this.voice.reset();
+    const expected = this.expected();
+    const key = expected ? turnKey(expected.turn) : null;
+    if (key !== this.heardFor) {
+      this.heardFor = key;
+      this.heardSince = Date.now();
+      this.armed = false;
+      this.turn = null;
+      this.earlier = null;
+      this.voice.reset();
+    }
+    if (!expected) return;
+    const card = expected.turn.kind === "answer" || expected.turn.kind === "approval";
+    if (card && !this.armed) {
+      this.voice.push(chunk, "hold");
+      this.armed =
+        Date.now() - this.heardSince >= CARD_ARMING_MS && this.voice.quietFor(CARD_QUIET_MS);
+      return;
+    }
+    this.voice.push(chunk, expected.trigger);
+  }
+
+  /** What speech would be for now. Only rest needs the wake word. */
+  private expected(): Expected | null {
+    const { view } = this.state;
+    const speech = (turn: RunTurn): Expected => ({ trigger: "speech", turn });
+    const pause = this.pauseNumber;
+    switch (view.kind) {
+      case "rest":
+      case "result":
+        return this.run || this.contextWork
+          ? null
+          : { trigger: "wake-word", turn: { kind: "request" } };
+      case "listening":
+        return { trigger: "wake-word", turn: { kind: "request" } };
+      case "acting":
+        // Speaking interrupts; not while stopping or writing the closing summary.
+        return view.canPause && this.run?.steering.open
+          ? speech({ kind: "steer", runId: view.runId, pause, resumeIfSilent: true })
+          : null;
+      case "paused":
+        return speech({ kind: "steer", runId: view.runId, pause, resumeIfSilent: view.spoken });
+      case "question":
+        return speech({
+          kind: "answer",
+          runId: view.runId,
+          questionId: view.questionId,
+          options: view.question.options,
+        });
+      case "approval":
+        return speech({
+          kind: "approval",
+          runId: view.runId,
+          approvalId: view.approvalId,
+          oneTimeOnly: view.request.oneTimeOnly,
+        });
+      case "input":
+        return null;
+    }
+  }
+
+  /** Called while the audio that began the turn is being pushed, so `expected` is current. */
+  private startTurn(): void {
+    const expected = this.expected();
+    if (!expected) return;
+    this.turn = expected.turn;
+    if (expected.turn.kind === "request") {
+      this.spokenSetup = this.openInput({ kind: "listening", transcript: "", ended: false });
+      return;
+    }
+    // The next action is held from the first sound, before anything is understood.
+    if (this.state.view.kind === "acting") this.pause(expected.turn.runId, true);
+    this.hear({ transcript: this.earlier?.text ?? "", ended: false });
+  }
+
+  private hear(heard: Heard | null): void {
+    const { view } = this.state;
+    if (view.kind === "paused" || view.kind === "question" || view.kind === "approval") {
+      this.update({ view: { ...view, heard } });
+    }
+  }
+
+  /** Whether a turn is for the decision the view shows now; audio may not have caught up yet. */
+  private isCurrent(turn: Turn): boolean {
+    const expected = this.expected();
+    return expected !== null && turnKey(expected.turn) === turnKey(turn);
+  }
+
+  private turnIsCurrent(): boolean {
+    return this.turn !== null && this.isCurrent(this.turn);
+  }
+
+  /** Speech that has begun becomes a turn now, so nothing is decided before it is heard. */
+  private hearFollowUp(): void {
+    if (this.turn === null && this.voice?.speaking) this.voice.listenNow();
+  }
+
+  /** Audio held while a transcript was awaited goes through the usual routing. */
+  private replay(held: Float32Array[]): void {
+    for (const chunk of held) this.audio(chunk);
+  }
+
+  /**
+   * "Stop" acts at once. Otherwise anything said while this was transcribed is heard first,
+   * and if it began another turn, both are acted on together when that one ends.
+   */
+  private replySpoken(turn: RunTurn, { text, ended }: SpokenRequest, held: Float32Array[]): void {
+    const key = turnKey(turn);
+    // Checked against the view now: a click may have settled it before any audio arrived.
+    if (!this.isCurrent(turn)) return;
+    if (isStop(text)) {
+      this.stop();
+      return;
+    }
+    if (ended === "limit") {
+      this.spokenSteer = null;
+      this.earlier = null;
+      this.hear(null);
+      this.update({ voiceIssue: "That was long. Say it again, more briefly." });
+      this.replay(held);
+      return;
+    }
+    // Approval comes from one utterance alone: an earlier "allow" never outlasts a correction.
+    const approval = turn.kind === "approval";
+    const waiting =
+      turn.kind === "steer" && this.spokenSteer?.pause === turn.pause
+        ? this.spokenSteer.text
+        : null;
+    const hadEarlier =
+      this.earlier?.key === key ||
+      (turn.kind === "steer" && this.spokenSteer?.pause === turn.pause);
+    const before = this.earlier?.key === key ? this.earlier.text : waiting;
+    this.earlier = null;
+    if (hadEarlier && text.trim() === "") {
+      // A follow-up without words may have been "stop": the earlier decision does not stand.
+      this.spokenSteer = null;
+      this.actOn(turn, { kind: "again", hint: UNHEARD }, "");
+      return;
+    }
+    const said = approval ? text.trim() : joined(before, text);
+    this.replay(held);
+    this.hearFollowUp();
+    if (approval && this.turn !== null) {
+      // The follow-up decides; until it ends nothing is approved or refused.
+      this.hear(null);
+      return;
+    }
+    if (this.turn) {
+      if (said !== "") this.earlier = { key, text: said };
+      this.hear({ transcript: said, ended: false });
+      return;
+    }
+    const silent = ended === "nothing-said" && said === "";
+    this.actOn(turn, replyTo(turn, { text: said, silent }), said);
+  }
+
+  /** Decisions go through the same checks as clicks, so a settled card cannot be answered. */
+  private actOn(turn: RunTurn, reply: SpokenReply, said: string): void {
+    const failed = (error: unknown): void => {
+      this.hear(null);
+      this.update({ voiceIssue: describe(error) });
+    };
+    try {
+      switch (reply.kind) {
+        case "stop":
+          this.stop();
+          return;
+        case "again":
+          this.hear(null);
+          if (reply.hint) this.update({ voiceIssue: reply.hint });
+          // Unclear speech must not let a decided resume go ahead.
+          if (this.spokenSteer?.text === null) this.spokenSteer = null;
+          // Saying nothing for the next 6 s still carries on, as after any interruption.
+          if (turn.kind === "steer" && turn.resumeIfSilent && reply.hint) this.voice?.listenNow();
+          return;
+        case "steer":
+          this.steerSpoken(turn.runId, reply.text, said);
+          return;
+        case "answer":
+          if (turn.kind !== "answer") return;
+          this.command({
+            type: "answer",
+            runId: turn.runId,
+            questionId: turn.questionId,
+            answer: reply.answer,
+          }).catch(failed);
+          return;
+        case "approve":
+          if (turn.kind !== "approval") return;
+          this.command({
+            type: "approve",
+            runId: turn.runId,
+            approvalId: turn.approvalId,
+            choice: reply.choice,
+          }).catch(failed);
+          return;
+      }
+    } catch (error) {
+      failed(error);
+    }
+  }
+
+  /** From a card the step is not taken, like "Change something". */
+  private steerSpoken(runId: string, instruction: string | null, said: string): void {
+    if (this.state.view.kind === "approval") this.pause(runId, true);
+    const { view } = this.state;
+    const run = this.run;
+    if (view.kind !== "paused" || run?.id !== runId) return;
+    if (view.ready) {
+      this.resumeRun(run, instruction);
+      return;
+    }
+    this.spokenSteer = { runId, pause: this.pauseNumber, text: instruction };
+    this.update({ view: { ...view, heard: { transcript: said, ended: true } } });
   }
 
   /** The transcript can arrive before desktop setup ends; it then waits, visibly. */
-  private async spoken({ text, cutOff }: SpokenRequest): Promise<void> {
+  private async spoken({ text, ended }: SpokenRequest): Promise<void> {
     const setup = this.spokenSetup;
     if (!setup || text === "") {
       this.toRest();
@@ -311,7 +583,8 @@ export class OverlaySession {
     if (this.spokenSetup !== setup) return;
     this.spokenSetup = null;
     try {
-      if (cutOff) throw new Error("That was a long request. Check the text before sending it.");
+      if (ended === "limit")
+        throw new Error("That was a long request. Check the text before sending it.");
       this.submit(text);
     } catch (error) {
       this.update({
@@ -471,6 +744,7 @@ export class OverlaySession {
       });
     } finally {
       await run.trace?.close();
+      this.spokenSteer = null;
       this.run = null;
       this.work = null;
     }
@@ -485,9 +759,7 @@ export class OverlaySession {
   private event(run: ActiveRun, event: LoopEvent): void {
     run.trace?.loop(event);
     if (event.type === "planning") this.progress(run, { kind: "thinking" });
-    if (event.type === "paused" && !run.stop.signal.aborted) {
-      this.update({ view: { kind: "paused", runId: run.id, ready: true, request: run.request } });
-    }
+    if (event.type === "paused" && !run.stop.signal.aborted) this.pausedReady(run);
     if (event.type === "usage") this.update({ inputTokens: event.usage.inputTokens });
     if (event.type === "action") {
       run.dispatching = false;
@@ -500,6 +772,31 @@ export class OverlaySession {
         run.uncertain ||= event.result.launch === "uncertain";
       }
     }
+  }
+
+  /** Nothing is running any more: a spoken instruction already given is taken now. */
+  private pausedReady(run: ActiveRun): void {
+    const pending = this.spokenSteer;
+    const current = pending?.runId === run.id && pending.pause === this.pauseNumber;
+    // Newer speech is still being heard: it is joined to the decision, or replaces it.
+    this.hearFollowUp();
+    if (current && this.turn === null) {
+      this.resumeRun(run, pending.text);
+      return;
+    }
+    if (!current) this.spokenSteer = null;
+    const { view } = this.state;
+    const paused = view.kind === "paused" ? view : null;
+    this.update({
+      view: {
+        kind: "paused",
+        runId: run.id,
+        ready: true,
+        request: run.request,
+        spoken: paused?.spoken ?? false,
+        heard: paused?.heard ?? null,
+      },
+    });
   }
 
   private ask(run: ActiveRun): AskUser {
@@ -527,7 +824,9 @@ export class OverlaySession {
           },
         };
         signal.addEventListener("abort", abort, { once: true });
-        this.update({ view: { kind: "approval", runId: run.id, approvalId: id, request } });
+        this.update({
+          view: { kind: "approval", runId: run.id, approvalId: id, request, heard: null },
+        });
       });
     };
   }
@@ -564,10 +863,35 @@ export class OverlaySession {
         };
         signal.addEventListener("abort", abort, { once: true });
         this.update({
-          view: { kind: "question", runId: run.id, questionId: id, question, request: run.request },
+          view: {
+            kind: "question",
+            runId: run.id,
+            questionId: id,
+            question,
+            request: run.request,
+            heard: null,
+          },
         });
       });
   }
+}
+
+/** Two turns are for the same thing when they would settle the same decision. */
+function turnKey(turn: Turn): string {
+  switch (turn.kind) {
+    case "request":
+      return "request";
+    case "steer":
+      return `steer:${turn.runId}:${String(turn.pause)}`;
+    case "answer":
+      return `answer:${turn.questionId}`;
+    case "approval":
+      return `approval:${turn.approvalId}`;
+  }
+}
+
+function joined(before: string | null | undefined, text: string): string {
+  return [before?.trim(), text.trim()].filter(Boolean).join(" ");
 }
 
 function resultView(run: ActiveRun, end: TaskEnd): UiView {

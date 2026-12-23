@@ -2,7 +2,7 @@
 import type { KeywordSpotter, Stream, Vad } from "sherpa-onnx-node";
 
 import { modelPath } from "./model-files.js";
-import { CHUNK_SAMPLES, SAMPLE_RATE, type EndReason } from "./models.js";
+import { CHUNK_SAMPLES, SAMPLE_RATE, type EndReason, type Trigger } from "./models.js";
 
 const SPEECH_START_MS = 200;
 const REQUEST_PAUSE_MS = 1_500;
@@ -40,6 +40,11 @@ export class Listener {
   /** The last moments at rest, kept only in memory. */
   private recent: Heard[] = [];
   private listening: Listening | null = null;
+  private trigger: Trigger = "wake-word";
+  /** Continuous speech so far while waiting with the "speech" trigger. */
+  private onsetMs = 0;
+  /** Continuous quiet so far while waiting, whatever the trigger. */
+  private quietMs = 0;
 
   private constructor(
     private readonly spotter: KeywordSpotter,
@@ -85,19 +90,51 @@ export class Listener {
   }
 
   /** Time is counted in samples, so a slow computer cannot shorten the user's pause. */
-  push(chunk: Float32Array): void {
+  push(chunk: Float32Array, trigger: Trigger): void {
     this.vad.acceptWaveform(chunk);
     // Only the live yes/no is used; finished segments would otherwise pile up.
     while (!this.vad.isEmpty()) this.vad.pop();
 
     const heard = { chunk, speech: this.vad.isDetected() };
-    if (this.listening) this.listen(this.listening, heard);
-    else this.rest(heard);
+    if (this.listening) {
+      this.listen(this.listening, heard);
+      return;
+    }
+    // What was heard for the other trigger must not count towards this one.
+    if (trigger !== this.trigger) {
+      this.trigger = trigger;
+      this.restart();
+    }
+    this.quietMs = heard.speech ? 0 : this.quietMs + chunkMs(chunk);
+    if (trigger === "speech") this.awaitSpeech(heard);
+    else if (trigger === "wake-word") this.rest(heard);
+  }
+
+  /** Whether it has been quiet this long since the last reset or speech. */
+  quietFor(ms: number): boolean {
+    return !this.listening && this.quietMs >= ms;
+  }
+
+  /** Speech has begun but is not yet long enough to start a turn. */
+  get speaking(): boolean {
+    return this.onsetMs > 0;
+  }
+
+  /**
+   * Starts a turn now, without waiting for a trigger; silence then ends it as nothing said.
+   * Speech already begun is replayed into it, so a starting word is not lost.
+   */
+  listenNow(): void {
+    if (this.listening) return;
+    const replay = this.onsetMs > 0 ? this.recent : [];
+    this.restart();
+    this.begin(replay);
   }
 
   /** Forgets everything heard so far and waits for the wake word again. */
   reset(): void {
-    if (this.streamSamples === 0 && !this.listening) return;
+    // While waiting for speech the spotter stream is unused, but recent audio and the onset are not.
+    if (this.streamSamples === 0 && !this.listening && this.recent.length === 0) return;
     this.listening = null;
     this.vad.reset();
     this.restart();
@@ -105,14 +142,30 @@ export class Listener {
 
   private restart(): void {
     this.recent = [];
+    this.onsetMs = 0;
+    this.quietMs = 0;
     this.stream = this.spotter.createStream();
     this.streamSamples = 0;
     this.decodes = 0;
   }
 
-  private rest(heard: Heard): void {
+  private remember(heard: Heard): void {
     this.recent.push(heard);
     if (this.recent.length > RECENT_CHUNKS) this.recent.shift();
+  }
+
+  /** The onset is replayed, so a word as short as "stop" is heard whole. */
+  private awaitSpeech(heard: Heard): void {
+    this.remember(heard);
+    this.onsetMs = heard.speech ? this.onsetMs + chunkMs(heard.chunk) : 0;
+    if (this.onsetMs < SPEECH_START_MS) return;
+    const replay = this.recent;
+    this.restart();
+    this.begin(replay);
+  }
+
+  private rest(heard: Heard): void {
+    this.remember(heard);
     this.stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: heard.chunk });
     this.streamSamples += heard.chunk.length;
     while (this.spotter.isReady(this.stream)) {
@@ -145,7 +198,10 @@ export class Listener {
     const after = Math.max(0, Math.floor((this.streamSamples - wordEnd) / CHUNK_SAMPLES));
     const replay = after === 0 ? [] : this.recent.slice(-after);
     this.restart();
+    this.begin(replay);
+  }
 
+  private begin(replay: Heard[]): void {
     const state = { elapsedMs: 0, speechMs: 0, silenceMs: 0, spoke: false };
     this.listening = state;
     this.emit({ type: "wake" });
@@ -153,7 +209,7 @@ export class Listener {
   }
 
   private listen(state: Listening, { chunk, speech }: Heard): void {
-    const ms = (chunk.length / SAMPLE_RATE) * 1_000;
+    const ms = chunkMs(chunk);
     this.emit({ type: "audio", chunk });
     state.elapsedMs += ms;
 
@@ -167,7 +223,9 @@ export class Listener {
     }
 
     if (state.spoke && state.silenceMs >= REQUEST_PAUSE_MS) this.finish("pause");
-    else if (!state.spoke && state.elapsedMs >= NO_SPEECH_MS) this.finish("nothing-said");
+    // Not while a sound is starting: it may be the first word.
+    // Continuous quiet, so a short sound near the deadline cannot pass for silence.
+    else if (!state.spoke && state.silenceMs >= NO_SPEECH_MS) this.finish("nothing-said");
     else if (state.elapsedMs >= LONGEST_REQUEST_MS) this.finish("limit");
   }
 
@@ -175,4 +233,8 @@ export class Listener {
     this.listening = null;
     this.emit({ type: "end", reason });
   }
+}
+
+function chunkMs(chunk: Float32Array): number {
+  return (chunk.length / SAMPLE_RATE) * 1_000;
 }

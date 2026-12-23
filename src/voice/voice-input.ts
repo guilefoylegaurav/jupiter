@@ -1,20 +1,32 @@
 /** Microphone audio in, one spoken request at a time out. Owns the listener and its connection. */
 import { Listener, type ListenerEvent } from "./listener.js";
 import { modelsReady } from "./model-files.js";
-import type { EndReason, SpokenRequest } from "./models.js";
+import {
+  CHUNK_SAMPLES,
+  SAMPLE_RATE,
+  type EndReason,
+  type SpokenRequest,
+  type Trigger,
+} from "./models.js";
 import { Transcriber } from "./transcriber.js";
 
 const VOCABULARY = ["Kestrel"];
 const TRANSCRIPT_TIMEOUT_MS = 10_000;
 /** After silence an empty transcript is expected, so there is little to wait for. */
 const SILENCE_TIMEOUT_MS = 2_000;
+/** Audio kept while a transcript is awaited; no longer than that wait can last. */
+const HELD_CHUNKS = Math.ceil(((TRANSCRIPT_TIMEOUT_MS / 1_000) * SAMPLE_RATE) / CHUNK_SAMPLES);
 
 type Handlers = {
-  onWake: () => void;
+  /** A turn began: the wake word, or speech when the trigger was "speech". */
+  onStart: () => void;
   onTranscript: (text: string) => void;
-  /** Empty text means nothing was said. */
-  onRequest: (request: SpokenRequest) => void;
-  onFailure: (message: string) => void;
+  /**
+   * Empty text means no words were heard. `held` is what was said while the transcript was
+   * awaited, so a quick "stop" after an instruction is not lost.
+   */
+  onRequest: (request: SpokenRequest, held: Float32Array[]) => void;
+  onFailure: (message: string, held: Float32Array[]) => void;
 };
 
 type Turn = { transcriber: Transcriber; ended: EndReason | null };
@@ -22,6 +34,7 @@ type Turn = { transcriber: Transcriber; ended: EndReason | null };
 export class VoiceInput {
   private listener: Listener | null = null;
   private turn: Turn | null = null;
+  private held: Float32Array[] = [];
 
   private constructor(
     private readonly apiKey: string,
@@ -46,14 +59,34 @@ export class VoiceInput {
     return voice;
   }
 
-  /** While a finished request waits for its transcript, new speech is ignored. */
-  push(chunk: Float32Array): void {
-    if (!this.turn?.ended) this.listener?.push(chunk);
+  /** While a finished turn waits for its transcript, new audio is held for the caller. */
+  push(chunk: Float32Array, trigger: Trigger): void {
+    if (!this.turn?.ended) {
+      this.listener?.push(chunk, trigger);
+      return;
+    }
+    this.held.push(chunk);
+    if (this.held.length > HELD_CHUNKS) this.held.shift();
+  }
+
+  /** Speech has begun that may yet become a turn. */
+  get speaking(): boolean {
+    return this.listener?.speaking ?? false;
+  }
+
+  quietFor(ms: number): boolean {
+    return this.listener?.quietFor(ms) ?? false;
+  }
+
+  /** Begins a turn without a trigger, for when Kestrel expects an answer right away. */
+  listenNow(): void {
+    if (!this.turn) this.listener?.listenNow();
   }
 
   /** Drops the current request and everything heard; nothing more of it is sent or reported. */
   reset(): void {
     this.endTurn();
+    this.held = [];
     this.listener?.reset();
   }
 
@@ -90,17 +123,22 @@ export class VoiceInput {
     transcriber.result.then(
       (text) => {
         if (this.turn !== turn) return;
+        const held = this.held;
         this.reset();
-        this.handlers.onRequest({ text, cutOff: turn.ended === "limit" });
+        this.handlers.onRequest({ text, ended: turn.ended ?? "pause" }, held);
       },
       (error: unknown) => {
         if (this.turn !== turn) return;
+        const held = this.held;
         this.reset();
-        if (turn.ended === "nothing-said") this.handlers.onRequest({ text: "", cutOff: false });
-        else this.handlers.onFailure(error instanceof Error ? error.message : "Voice failed.");
+        if (turn.ended === "nothing-said") {
+          this.handlers.onRequest({ text: "", ended: "nothing-said" }, held);
+        } else {
+          this.handlers.onFailure(error instanceof Error ? error.message : "Voice failed.", held);
+        }
       },
     );
-    this.handlers.onWake();
+    this.handlers.onStart();
   }
 
   private endTurn(): void {

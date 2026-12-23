@@ -44,6 +44,9 @@ export type ResultOutcome = "success" | "partial" | "failed" | "stopped" | "unce
 
 type RunView = { runId: string };
 
+/** A spoken reply in progress, heard without the wake word. `ended` once it is being acted on. */
+export type Heard = { transcript: string; ended: boolean };
+
 export type UiView =
   | { kind: "rest" }
   /** `draft` is only the starting text, for a spoken request that could not be sent. */
@@ -57,12 +60,32 @@ export type UiView =
       /** False while stopping and while the closing summary is written. */
       canPause: boolean;
     })
-  /** `ready` once nothing is running; only then may Kestrel take the keyboard. */
-  | (RunView & { kind: "paused"; ready: boolean; request: string })
+  /**
+   * `ready` once nothing is running; only then may Kestrel take the keyboard. `spoken` when
+   * the user's speech paused it, so saying nothing more carries on.
+   */
+  | (RunView & {
+      kind: "paused";
+      ready: boolean;
+      request: string;
+      spoken: boolean;
+      heard: Heard | null;
+    })
   /** The agent waits for an answer; nothing runs meanwhile, so Kestrel may take the keyboard. */
-  | (RunView & { kind: "question"; questionId: string; question: Question; request: string })
+  | (RunView & {
+      kind: "question";
+      questionId: string;
+      question: Question;
+      request: string;
+      heard: Heard | null;
+    })
   /** The request names the app and window being approved; there is no second target here. */
-  | (RunView & { kind: "approval"; approvalId: string; request: ApprovalRequest })
+  | (RunView & {
+      kind: "approval";
+      approvalId: string;
+      request: ApprovalRequest;
+      heard: Heard | null;
+    })
   | {
       kind: "result";
       outcome: ResultOutcome;

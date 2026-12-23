@@ -1,13 +1,27 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 
 import type { Answer, UiView } from "../ui/models.js";
 import { CommandField } from "./CommandField.js";
 import type { Send } from "./Composer.js";
+import { HeardLine } from "./Listening.js";
 
 type Asked = Extract<UiView, { kind: "question" }>;
 
-/** The agent's question. Answering, picking an option, or skipping lets the run carry on. */
-export function Question({ view, error, send }: { view: Asked; error: string | null; send: Send }) {
+/**
+ * The agent's question. Answering, picking an option, or skipping lets the run carry on.
+ * With the microphone on the answer is spoken, so there is no text box.
+ */
+export function Question({
+  view,
+  error,
+  send,
+  voice,
+}: {
+  view: Asked;
+  error: string | null;
+  send: Send;
+  voice: { level: RefObject<number>; still: boolean } | null;
+}) {
   const [draft, setDraft] = useState("");
   const submitting = useRef(false);
   const { runId, questionId, question } = view;
@@ -31,15 +45,27 @@ export function Question({ view, error, send }: { view: Asked; error: string | n
         submit();
       }}
     >
-      <CommandField
-        label={question.message}
-        placeholder="Type your answer…"
-        sendLabel="Send answer"
-        value={draft}
-        canSend={canSend}
-        onChange={setDraft}
-        onSubmit={submit}
-      />
+      {voice ? (
+        <div className="command-field">
+          <p className="question-message">{question.message}</p>
+          <HeardLine
+            heard={view.heard}
+            level={voice.level}
+            still={voice.still}
+            prompt="Say your answer, “skip” or “stop”"
+          />
+        </div>
+      ) : (
+        <CommandField
+          label={question.message}
+          placeholder="Type your answer…"
+          sendLabel="Send answer"
+          value={draft}
+          canSend={canSend}
+          onChange={setDraft}
+          onSubmit={submit}
+        />
+      )}
       {question.options.length > 0 && (
         <div className="question-options" role="group" aria-label="Suggested answers">
           {question.options.map((option) => (

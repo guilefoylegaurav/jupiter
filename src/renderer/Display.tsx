@@ -6,16 +6,25 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 
-import { Fragment } from "react";
+import { Fragment, type RefObject } from "react";
 
 import type { UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
+import { HeardLine } from "./Listening.js";
 import { approvalHeading, concernText, contentNote, visible } from "./wording.js";
 
 type Decision = Extract<UiView, { kind: "approval" }>;
 type Result = Extract<UiView, { kind: "result" }>;
 
-export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) {
+export function ApprovalDisplay({
+  view,
+  send,
+  voice,
+}: {
+  view: Decision;
+  send: Send;
+  voice: { level: RefObject<number>; still: boolean } | null;
+}) {
   const { request } = view;
   // Text to check needs the room more than the symbol does.
   const showsText = request.step.kind === "type" || request.contents.length > 0;
@@ -86,7 +95,16 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
           Allow this app’s detected changes for this run <ArrowUpRightIcon size={13} />
         </button>
       )}
-      <p className="decision-note">Waiting for your choice. Nothing is approved automatically.</p>
+      {voice ? (
+        <HeardLine
+          heard={view.heard}
+          level={voice.level}
+          still={voice.still}
+          prompt="Say “allow” or “deny”, or what to change"
+        />
+      ) : (
+        <p className="decision-note">Waiting for your choice. Nothing is approved automatically.</p>
+      )}
     </div>
   );
 }

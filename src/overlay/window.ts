@@ -69,7 +69,9 @@ export async function startOverlay(): Promise<void> {
     onChange: (state) => {
       if (!window.isDestroyed()) {
         const { view } = state;
-        if ((view.kind === "paused" && view.ready) || view.kind === "question")
+        // With the microphone on these are answered by voice and show no text box.
+        const typed = state.microphone !== "on";
+        if (typed && ((view.kind === "paused" && view.ready) || view.kind === "question"))
           takeKeyboard(window);
         else if (view.kind !== "input") releaseKeyboard(window);
         // A box opened by a spoken request accepts a click but does not take the keyboard.

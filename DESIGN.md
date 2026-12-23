@@ -8,7 +8,7 @@
 
 ## Q: What are we building first?
 
-**A:** A real draggable Electron overlay with React, TypeScript, Vite, CSS, SVG, and Motion for React. Start with typed commands, then connect Gemini, live action status, Stop, approvals, and result display. No Next.js server, renderer-side agent, additional state framework, or full desktop annotation layer is needed. Renderer dependencies are installed; actual voice and context-budget measurement remain deferred.
+**A:** A real draggable Electron overlay with React, TypeScript, Vite, CSS, SVG, and Motion for React. Start with typed commands, then connect Gemini, live action status, Stop, approvals, and result display. No Next.js server, renderer-side agent, additional state framework, or full desktop annotation layer is needed. Renderer dependencies are installed; context-budget measurement remains deferred.
 
 **Example:** Type "What is 17 times 23?", approve Calculator inputs, see live action labels, then see the verified result.
 
@@ -25,12 +25,14 @@
 | State        | Surface            | Controls and content                                     |
 | ------------ | ------------------ | -------------------------------------------------------- |
 | Rest         | Round bubble       | Kestrel mark and outer context ring; tapping opens input |
-| Input: voice | Round bubble       | Microphone-driven wave and visible Abort beside it       |
+| Input: voice | Round bubble       | Microphone-driven wave, live transcript, Cancel beside it |
 | Input: text  | Rounded box        | Labeled text field, Send, and Cancel                     |
 | Acting       | Round animated orb | Current action label and visible Stop beside it          |
+| Paused       | Rounded box        | Text field for a new instruction, Resume, and Stop       |
+| Question     | Rounded box        | The agent's question, answer field, options, Skip, Stop  |
 | Display      | Rounded box        | Result, approval, question, stopped state, or error      |
 
-**Flow:** Rest -> Input -> Acting -> Display -> Rest. Approval can return Display to Acting. Voice is a planned input variant, not a claim that microphone support exists.
+**Flow:** Rest -> Input -> Acting -> Display -> Rest. Approval can return Display to Acting. Voice input starts from Rest or a result with "Hey Jupiter".
 
 ## Q: How does the bubble morph and animate?
 
@@ -98,6 +100,18 @@
 
 **Example:** A click may have landed before Stop; the result says so instead of promising that nothing changed.
 
+## Q: How does a user change a run's instructions midway?
+
+**A:** Pause sits beside Stop during a run, and an approval card offers "Change something". Pausing cuts the current model reply, lets an input already sent finish, and drops one that is not. The box shows "Pausing…" until nothing is running and only then takes the keyboard. Send adds the text to the same conversation as the user's newest instruction; Resume carries on with the same task; Stop ends the run. Before the next request Kestrel re-reads the selected window and raises it again before its next input. Escape does nothing here and there is no close button, so a run is neither ended nor restarted by accident. An instruction is never an approval. Pause is unavailable while stopping and while the closing summary is written.
+
+**Flow:** Card "Send 'See you Friday'?" -> Change something -> nothing sent -> "Say Saturday" -> text corrected -> a new card asks again.
+
+## Q: How does the agent ask the user something?
+
+**A:** With the `ask_user` tool, only when the task leaves out something that matters (a recipient, what to buy, which of several items, what a message says) and the window cannot answer it. Only the user can know some things, like who "my best friend" is; the agent asks about those instead of searching other apps. The card shows the question as the field's label, up to four one-click options, Skip and Stop, and takes the keyboard because nothing runs meanwhile. The answer becomes the call's own result in the same conversation, and Kestrel re-reads the window first. The model stream is closed before the card opens, and anything planned after the question is dropped. A question has no time limit; Stop ends it; Escape does nothing. An answer is never approval. Kestrel refuses, without showing them, questions about passwords, codes or card numbers, repeats, and any beyond three per run. Sign-in hand-overs are out of scope. The terminal flow cannot ask.
+
+**Flow:** "Multiply 17 by the number I'm thinking of" -> card "What number are you thinking of?" -> "23" -> 17 × 23 = 391. Skip -> the agent chooses and says so ("I chose 1").
+
 ## Q: How are completion, errors, and dismissals presented?
 
 **A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. Every result, including failures and uncertain delivery, collapses after 15 seconds (user decision, 2026-12-23). Moving the pointer over it pauses this, and the 15 seconds restart when the pointer leaves. Pending approvals never time out. Collapse only changes presentation, not conversation or execution state.
@@ -118,9 +132,9 @@
 
 ## Q: What happens to voice features in this implementation?
 
-**A:** Preserve the intended listening design, but implement real microphone capture, transcription, wake-word activation, speech-pause submission, spoken Stop, and spoken option selection in a separate slice. Do not ship a synthetic wave as if recording were active. Until voice exists, tapping the bubble opens typed input and voice controls are unavailable. All output stays text-only.
+**A:** Spoken requests are implemented. A small microphone button on the bubble's corner, and in panel headers, turns the microphone on or off; it is off at launch, and off really stops capture. With it on, "Hey Jupiter" at rest or over a result turns the chevron into a wave drawn from the real microphone level, with the live transcript and Cancel beside it. A 1.5 s pause submits; the caption changes to "Starting…" while desktop setup finishes. Saying nothing returns to rest. A transcription failure shows a short message for 15 seconds. A request that cannot start opens the text box with its transcript, without taking the keyboard. Reduced motion shows a still wave. Tapping the bubble still opens typed input. During a run no wake word is needed: speaking pauses it at once, and the bubble shows the wave, what was heard, Resume and Stop. "Stop" ends the run, saying nothing resumes it, anything else steers it. With the microphone on, question and approval cards show what is heard instead of a text box: an option's words pick it, "skip" skips, only "allow" / "approve" allows once ("yes" or "okay" does not), "no" / "deny" denies, and anything else on an approval card is an instruction, so the step is not taken. Turning the microphone off brings the text boxes back. All output stays text-only.
 
-**Flow:** Future mic mode: wake word or tap -> live wave -> transcript submission -> Acting with spoken and clickable Stop -> text Display.
+**Flow:** Microphone on -> "Hey Jupiter, open Calculator" -> live wave and transcript -> pause -> Acting with clickable Stop -> text Display.
 
 ## Q: What accessibility and privacy requirements apply?
 
@@ -147,6 +161,6 @@
 
 ## Q: What remains deferred or unresolved?
 
-**A:** Actual voice, full settings/desktop-app quitting, persistent/browsable history, desktop-wide annotations, native app/URL opening, guaranteed foreground activation, and follow-up history continuation remain outside this slice. Context measurement and any approval timeout remain open. Native dragging, actual desktop click-through, multi-display/Spaces/minimized windows, and scoped permission onboarding from the user's launch still need checks. Terminal and renderer-failure shutdown retain cleanup. Existing Chrome CLI target selection, observation, typing, and diff findings remain tracked in `QUALITY.md`; desktop routing does not resolve them.
+**A:** Full settings/desktop-app quitting, persistent/browsable history, desktop-wide annotations, native app/URL opening, guaranteed foreground activation, and follow-up history continuation remain outside this slice. Context measurement and any approval timeout remain open. Native dragging, actual desktop click-through, multi-display/Spaces/minimized windows, and scoped permission onboarding from the user's launch still need checks. Terminal and renderer-failure shutdown retain cleanup. Existing Chrome CLI target selection, observation, typing, and diff findings remain tracked in `QUALITY.md`; desktop routing does not resolve them.
 
 **Flow:** Prove the typed-command overlay safely on Calculator -> review remaining behavior -> expand deliberately.
