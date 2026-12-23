@@ -2,13 +2,13 @@
 
 ## Q: What does this document describe?
 
-**A:** The implementation plan for Kestrel's floating macOS interface, requested on 2026-12-20. Kestrel is an AI-powered voice-and-text application controller inspired by OpenAI's Skydive. This document describes intended behavior, not capabilities already implemented. Today the app is windowless; its Gemini loop, action runner, and terminal approvals already exist.
+**A:** The design for Kestrel's floating macOS interface, requested on 2026-12-20 and simplified on 2026-12-21. The typed overlay now gives the agent desktop metadata and guarded selection of running windows, with optional current-window context before text focus. There is no window picker, model label, Quit control, or "A fresh start" caption. Real-model development-overlay routing, a disposable cross-app native edit, app-scoped approval/denial, Stop, themes, and reduced-motion layout were checked. Permission attribution and scoped access from the user's own launch remain unverified.
 
 **Flow:** Build the floating surface -> connect the existing agent -> verify a disposable real-app task -> add actual voice separately.
 
 ## Q: What are we building first?
 
-**A:** A real draggable Electron overlay with React, TypeScript, Vite, CSS, SVG, and Motion for React. Start with typed commands, then connect Gemini, live action status, Stop, approvals, and result display. No Next.js server, renderer-side agent, additional state framework, or full desktop annotation layer is needed. Dependencies are not installed yet.
+**A:** A real draggable Electron overlay with React, TypeScript, Vite, CSS, SVG, and Motion for React. Start with typed commands, then connect Gemini, live action status, Stop, approvals, and result display. No Next.js server, renderer-side agent, additional state framework, or full desktop annotation layer is needed. Renderer dependencies are installed; actual voice and context-budget measurement remain deferred.
 
 **Example:** Type "What is 17 times 23?", approve Calculator inputs, see live action labels, then see the verified result.
 
@@ -16,7 +16,7 @@
 
 **A:** A compact desktop utility with Omarchy/Linux-inspired restraint, not a Linux port or a chat dashboard. Use opaque surfaces, crisp borders, subtle shadows, one jade-teal accent, system sans-serif text, and system monospace for small numerical details. Support system light/dark appearance through semantic CSS variables. Exact colors remain adjustable; the Stitch exports are reference material, not production code or approved tokens.
 
-**Example:** A quiet charcoal circle with a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel.
+**Example:** A quiet charcoal circle with an upward-chevron mark and a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel. The upward chevron is Kestrel's mark in the bubble, Acting state, and expanded header; do not substitute a feather or bird icon.
 
 ## Q: What are the four visual states?
 
@@ -52,15 +52,15 @@
 
 ## Q: Who owns each kind of state?
 
-**A:** The main process owns the active run, cancellation controller, target identity, pending approval, and authoritative run status. The agent loop continues to own conversation history; the runner continues to own window snapshots. React renders backend state and owns only local input drafts, keyboard focus, and presentation animation. The helper owns native validation and delivery.
+**A:** Main owns the run, cancellation, pending approval, and authoritative status. Its desktop coordinator owns inventory references, the selected target, and shared per-app run allowances; each selected window runner owns its snapshots. The loop owns conversation history. React owns drafts/focus/presentation only and renders target projections, never an independently updated target. The helper owns native validation and delivery.
 
 **Flow:** Runner reports progress -> main updates its UI-facing run state -> React renders it. React does not independently decide that a run succeeded.
 
 ## Q: How does Send reach Gemini and execute the next steps?
 
-**A:** React submits text through a narrow preload API. Main validates it, rejects concurrent submissions, confirms the intended target, creates a run identifier and cancellation controller, and calls the existing `runTask()`. The loop reads the target, sends the command and observation through `src/model/gemini.ts`, handles streamed tool calls, and feeds action results back to Gemini. Only the backend executes actions.
+**A:** Before enabling text focus, main obtains optional current-window metadata through the small read-only Swift probe and checks helper readiness. Missing/changing focus does not block desktop routing. React submits text through narrow IPC; main validates it, rejects concurrent runs, and calls the existing loop with a per-run desktop coordinator. The first model request contains app/window inventory, not the focused window's contents. `select_window` validates a backend-issued reference and app/window identity, creates a fresh window runner, reads that candidate only, namespaces its element IDs, and ends the reply before inputs can be planned on it. A failed switch leaves no target. Subsequent discovery/selection stays within the same loop/history. Only the backend executes actions.
 
-**Flow:** Send -> preload/IPC -> main -> `runTask()` -> Gemini -> permission policy -> runner/helper -> observation -> Gemini -> final outcome -> Display.
+**Flow:** Open input -> optional focus hint -> Send -> desktop metadata -> model chooses window -> validate/fresh read -> new reply -> policy/guarded helper input -> observed outcome -> Display. The agent may deliberately select another running window; physical focus alone never retargets actions. Cancel aborts setup without reopening the panel later.
 
 ## Q: What should the preload bridge expose?
 
@@ -82,9 +82,15 @@
 
 ## Q: How do permissions appear?
 
-**A:** Replace the terminal approval adapter for UI runs with an on-screen pending decision. The bubble morphs into a box showing the proposed input and target with policy-owned choices: Allow once, Deny, or Allow this app for this run. A task request does not itself approve input. Each pending decision settles once; Stop, window shutdown, or renderer loss cancels it. Initial behavior waits for a choice or explicit cancellation, with no automatic approval.
+**A:** UI runs use an on-screen pending decision. Routine navigation/editing proceeds without a card; detected changes ask in the default Ask mode and proceed under `KESTREL_APPROVAL_MODE=auto`. Unclear actions and detected terminal/security changes always require one-time confirmation. The bubble shows the proposed input, target, the text that would be sent (marked when Kestrel did not type all of it in this run), and reason with policy-owned choices: Allow once, Deny, and (only for detected changes) Allow detected changes for this run. Protected payment, credential, and access-grant steps are refused for user handover; interactive handover/resume is not implemented. Each pending decision settles once; Stop, shutdown, or renderer loss cancels it. A pending decision is never automatically approved.
 
-**Flow:** Ask -> decision box -> validated response -> existing runner resumes -> helper validates target -> input is delivered or rejected. Do not weaken existing target guards.
+**Flow:** Assess fresh observed input -> apply mode -> decision box only when needed -> validated response -> re-read and reject changed approval context -> helper validates target -> input delivered or rejected. Classification is heuristic; neither the model nor a page can change the policy.
+
+## Q: How does first-time macOS app-control setup work?
+
+**A:** A probe/helper permission failure displays Request macOS access and Retry desktop access. Only an explicit click invokes Electron's native permission-request API. Its result produces visible guidance, not proof that the helper is authorized. On this Mac, guidance points to Privacy & Security → System & App Protection Override → + → Recently Requested if no prompt appears. The user approves the controller shown by macOS, preferably scoped to intended target apps, then retries setup. App-specific discovery/read failures remain explicit and do not authorize another route around a denial. There is no Settings-navigation button yet; requester attribution and the user's scoped grant remain unverified.
+
+**Flow:** Missing permission -> explicit request -> visible feedback/Settings guidance -> user approves controller scope -> Retry desktop access -> probe/helper succeeds or reports the remaining error. Never edit the privacy database or automatically grant unrestricted access.
 
 ## Q: What does Stop guarantee?
 
@@ -94,7 +100,7 @@
 
 ## Q: How are completion, errors, and dismissals presented?
 
-**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. Routine informational displays may auto-collapse using one named presentation policy; pause dismissal while focused or hovered. Required decisions and uncertainty remain until acknowledged or cancelled. Exact informational duration is still open. Collapse only changes presentation, not conversation or execution state.
+**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. The initial named presentation policy collapses short successes after 12 seconds, pausing while focused or hovered; longer results remain available. Required decisions, errors, and uncertainty remain until acknowledged or cancelled. Collapse only changes presentation, not conversation or execution state.
 
 **Example:** "Stopped; text delivery is uncertain" is not shown as a successful edit and offers no automatic resend.
 
@@ -102,11 +108,11 @@
 
 **A:** New Run starts with empty conversation history and clears prior run-scoped approvals; it does not undo app changes. Do not reset an executing run silently: stop and settle it first. The existing `runTask()` creates a fresh history for each invocation and does not expose continuation. Initial integration must label fresh submissions honestly; continuing a completed run's history needs an explicit later design, not history copied into React.
 
-**Flow:** Completed Calculator task -> New Run -> empty history, no carried-over app permission, and a fresh observation of Calculator's current state.
+**Flow:** Completed task -> New Run -> empty history, allowances, inventory references, and selection -> optional focus hint and a fresh desktop inventory. The model selects and reads relevant windows again; old element IDs never carry into the new run.
 
 ## Q: What exactly does the context ring measure?
 
-**A:** Intended meaning: context occupied by the latest model request divided by the selected model's verified usable input budget. It is not cumulative billed tokens, a task-progress percentage, or an activity animation. Current usage events may be absent when a reply is interrupted and are not a live preflight count. Until budget and measurement are implemented, show an unfilled neutral ring with "Context usage unavailable", not a made-up percentage. Expanded-state placement remains to be finalized.
+**A:** Intended meaning: context occupied by the latest model request divided by the selected model's verified usable input budget. It is not cumulative billed tokens, task progress, or activity animation. Use the outer ring on the bubble and a small thin bar in the expanded surface, with accessible descriptions and tooltips rather than a token-count footer. Current usage events may be absent when a reply is interrupted and are not a live preflight count. Until verified measurement exists, both stay neutral/unfilled with "Context usage unavailable", never a fabricated percentage. Do not display the model name.
 
 **Example:** Two replies each using the same prefix do not mean that prefix occupies twice as much current context. Cached input still occupies context.
 
@@ -133,7 +139,7 @@
 **A:** Build and verify the smallest complete stage before proceeding.
 
 1. Add React/Vite/Motion tooling and the real overlay. Verify dragging, focused text entry, anchored morphing, display edges, and Stop placement. Any manually selected visual states are development-only and do not pretend to execute work.
-2. Connect the existing loop through validated IPC, explicit target selection, on-screen approvals, live statuses, cancellation, and real result display. Preserve CLI behavior and prevent concurrent runs.
+2. Connect the existing loop through validated IPC, desktop inventory and guarded selection, optional current-window context before input focus, on-screen approvals, live statuses, cancellation, and real result display. Preserve explicit CLI targeting and prevent concurrent runs.
 3. Run typecheck, lint, format checks, and build with renderer/preload coverage. Perform an approved, harmless Calculator flow; verify permission denial, Stop, and fresh-run behavior separately.
 4. Inspect light/dark appearance, reduced motion, unused-area hit handling, multiple displays, Spaces/full-screen behavior, and shutdown. Report unverified cases and existing helper limitations honestly.
 
@@ -141,6 +147,6 @@
 
 ## Q: What remains deferred or unresolved?
 
-**A:** Actual voice, full settings, persistent/browsable history, desktop-wide annotations, and follow-up history continuation are outside the first slice. Context measurement and expanded placement, informational dismissal duration, and any future approval timeout require explicit choices. Existing Chrome target selection, observation, typing, and diff findings remain tracked in `QUALITY.md`; adding UI does not resolve them.
+**A:** Actual voice, full settings/desktop-app quitting, persistent/browsable history, desktop-wide annotations, native app/URL opening, guaranteed foreground activation, and follow-up history continuation remain outside this slice. Context measurement and any approval timeout remain open. Native dragging, actual desktop click-through, multi-display/Spaces/minimized windows, and scoped permission onboarding from the user's launch still need checks. Terminal and renderer-failure shutdown retain cleanup. Existing Chrome CLI target selection, observation, typing, and diff findings remain tracked in `QUALITY.md`; desktop routing does not resolve them.
 
 **Flow:** Prove the typed-command overlay safely on Calculator -> review remaining behavior -> expand deliberately.
