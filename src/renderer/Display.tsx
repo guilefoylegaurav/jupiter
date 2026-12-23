@@ -6,23 +6,29 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 
+import { Fragment } from "react";
+
 import type { UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
-import { approvalHeading, concernText, visible } from "./wording.js";
+import { approvalHeading, concernText, contentNote, visible } from "./wording.js";
 
 type Decision = Extract<UiView, { kind: "approval" }>;
 type Result = Extract<UiView, { kind: "result" }>;
 
 export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) {
   const { request } = view;
+  // Text to check needs the room more than the symbol does.
+  const showsText = request.step.kind === "type" || request.contents.length > 0;
   const answer = (choice: "yes" | "no" | "app"): void => {
     void send({ type: "approve", runId: view.runId, approvalId: view.approvalId, choice });
   };
   return (
     <div className="panel-body decision">
-      <div className="state-symbol">
-        <ShieldCheckIcon size={25} weight="duotone" />
-      </div>
+      {!showsText && (
+        <div className="state-symbol">
+          <ShieldCheckIcon size={25} weight="duotone" />
+        </div>
+      )}
       <h1>{approvalHeading(request.step)}</h1>
       <p className="target-caption">
         {visible(request.app)} <span>·</span> {visible(request.window) || "Current window"}
@@ -31,6 +37,15 @@ export function ApprovalDisplay({ view, send }: { view: Decision; send: Send }) 
         {request.step.kind === "type" && (
           <blockquote className="decision-text">{visible(request.step.text)}</blockquote>
         )}
+        {request.contents.map((content, index) => (
+          <Fragment key={index}>
+            <blockquote className="decision-text">
+              {visible(content.text)}
+              {content.clipped && "…"}
+            </blockquote>
+            {contentNote(content) && <p className="decision-draft">{contentNote(content)}</p>}
+          </Fragment>
+        ))}
         {request.where.length > 0 && (
           <p className="decision-where">{request.where.map(visible).join(" · ")}</p>
         )}

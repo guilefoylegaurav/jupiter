@@ -47,6 +47,7 @@ export class DesktopRunner implements ActionRunner {
   private generation = 0;
   private replyGeneration = 0;
   private readonly permissions: RunPermissions = { allowChanges: new Set() };
+  private readonly typed: string[] = [];
 
   constructor(private readonly options: Options) {}
 
@@ -150,6 +151,7 @@ export class DesktopRunner implements ActionRunner {
       ask: this.options.ask,
       mode: this.options.mode,
       permissions: this.permissions,
+      typed: this.typed,
       referencePrefix: `w${String(this.generation)}_`,
       onProgress: (progress) => {
         this.progress(progress.stage, progress.activity);

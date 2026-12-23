@@ -42,6 +42,11 @@ const SUGGESTION_HINT = /,?\s*press tab then enter to remove suggestion\.?/iu;
 const RUNNABLE = /\.(?:app|command|sh|tool|terminal|scpt|applescript|workflow|pkg|mpkg|dmg|jar)$/iu;
 const SUBMISSION = ["enter", "return"];
 
+/** Labels whose text must not be repeated on screen, whatever the field's role. */
+export function isSecretLabel(name: string): boolean {
+  return SECRET.test(name);
+}
+
 export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): Assessment {
   const target = input.id
     ? snapshot.nodes.find((node) => node.id === input.id && !node.dup)

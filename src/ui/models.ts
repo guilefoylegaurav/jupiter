@@ -1,7 +1,12 @@
 /** Data crossing the isolated renderer boundary. No Electron or provider imports. */
 import type { ApprovalRequest } from "../runner/models.js";
 
-export type { ApprovalControl, ApprovalRequest, ApprovalStep } from "../runner/models.js";
+export type {
+  ApprovalContent,
+  ApprovalControl,
+  ApprovalRequest,
+  ApprovalStep,
+} from "../runner/models.js";
 
 /** What a run is doing now. The backend picks the state; the renderer picks the words. */
 export type Activity =

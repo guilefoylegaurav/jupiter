@@ -3,9 +3,15 @@ import type { SnapshotNode, WindowSnapshot } from "../helper/models.js";
 /** First-pass text view of a snapshot: one indented line per node. */
 export function renderSnapshot(snapshot: WindowSnapshot): string {
   const depths = nodeDepths(snapshot.nodes);
-  const header = `window ${String(snapshot.window)} "${snapshot.title}" (${String(snapshot.nodes.length)} nodes)`;
+  const header = `window ${String(snapshot.window)} "${windowTitle(snapshot)}" (${String(snapshot.nodes.length)} nodes)`;
   const lines = snapshot.nodes.map((node) => "  ".repeat(depths[node.i] ?? 0) + renderNode(node));
   return [header, ...lines].join("\n");
+}
+
+/** The helper's own title can lag behind the page; the window item is read with the rest. */
+export function windowTitle(snapshot: WindowSnapshot): string {
+  const root = snapshot.nodes.find((node) => node.parent === null && node.role === "window");
+  return root?.name || snapshot.title;
 }
 
 /** One item as a line, the same in a full window and in a diff. */

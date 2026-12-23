@@ -1,12 +1,23 @@
-/** Approval evidence stays in memory; the user sees bounded labels, never IDs or field values. */
+/** Turns an action into a question: bounded labels and the text that would be sent, never IDs. */
 import type { SnapshotNode, WindowSnapshot } from "../helper/models.js";
-import { contextNames, describeLocalContext } from "../policy/context.js";
+import { comparable, fieldText, type FieldText } from "../observation/field.js";
+import { windowTitle } from "../observation/render.js";
+import { isSecretLabel } from "../policy/assess.js";
+import { contextNames, describeLocalContext, isTextEntry } from "../policy/context.js";
 import type { Assessment } from "../policy/models.js";
 import type { Action } from "./action.js";
-import type { ApprovalConcern, ApprovalControl, ApprovalRequest, ApprovalStep } from "./models.js";
+import { approvalRegion, itemsIn } from "./approval-binding.js";
+import type {
+  ApprovalConcern,
+  ApprovalContent,
+  ApprovalControl,
+  ApprovalRequest,
+  ApprovalStep,
+} from "./models.js";
 
 const MAX_LABEL_CHARS = 80;
 const MAX_WHERE_LABELS = 3;
+const MAX_CONTENTS = 3;
 
 /** Hush role words in plain language; anything else is just a "control". */
 const ROLE_WORDS = new Map([
@@ -43,15 +54,20 @@ export function approvalRequest(options: {
   app: string;
   assessment: Assessment;
   canAllowApp: boolean;
+  /** Everything typed so far in this run. */
+  typed: readonly string[];
 }): ApprovalRequest {
-  const { action, node, snapshot, app, assessment, canAllowApp } = options;
+  const { action, node, snapshot, app, assessment, canAllowApp, typed } = options;
+  const concern = approvalConcern(assessment);
+  const sends = ["submit", "upload", "unclear"].includes(concern);
   return {
     step: approvalStep(action, node),
     app,
-    window: snapshot.title,
-    concern: approvalConcern(assessment),
+    window: windowTitle(snapshot),
+    concern,
     reason: assessment.reason,
     where: node ? whereLabels(snapshot, node) : [],
+    contents: node && sends ? approvalContents(snapshot, action, node, typed) : [],
     oneTimeOnly: !canAllowApp,
   };
 }
@@ -61,27 +77,37 @@ export function describeControl(node: SnapshotNode): ApprovalControl {
   return { label: label === "" ? null : label, role: ROLE_WORDS.get(node.role) ?? "control" };
 }
 
-/** Ignore geometry/activity churn, but bind approval to content, identity, values, and focus. */
-export function approvalBasis(snapshot: WindowSnapshot): string {
-  return JSON.stringify({
-    session: snapshot.session,
-    pid: snapshot.pid,
-    window: snapshot.window,
-    title: snapshot.title,
-    nodes: snapshot.nodes
-      .filter((node) => !node.dup)
-      .map((node) => [
-        node.id,
-        node.parent,
-        node.role,
-        node.name,
-        node.value,
-        node.ctx,
-        node.states.filter((state) =>
-          ["focused", "editable", "disabled", "hidden", "checked", "selected"].includes(state),
-        ),
-      ]),
-  });
+/** What approving would send: the filled-in fields around a button, or the field Return is for. */
+function approvalContents(
+  snapshot: WindowSnapshot,
+  action: Exclude<Action, { tool: "read" }>,
+  node: SnapshotNode,
+  typed: readonly string[],
+): ApprovalContent[] {
+  const region =
+    action.tool === "click" || action.tool === "double_click"
+      ? approvalRegion(snapshot, node.id)
+      : null;
+  return (
+    (region ? itemsIn(snapshot, region) : [node])
+      .filter((item) => isTextEntry(item) && item.role !== "password")
+      .filter((item) => !isSecretLabel(item.name ?? ""))
+      .map((item) => ({ label: describeControl(item).label, ...fieldText(snapshot, item) }))
+      .filter((field) => comparable(field.text) !== "")
+      // A rich editor and the editable items inside it repeat the same text.
+      .filter((field, i, all) => all.findIndex((other) => other.text === field.text) === i)
+      .slice(0, MAX_CONTENTS)
+      .map((field) => ({ ...field, typedThisRun: isTyped(field, typed) }))
+  );
+}
+
+/** True only when nothing is left after taking out what this run typed. */
+function isTyped(field: FieldText, typed: readonly string[]): boolean {
+  let rest = comparable(field.text);
+  const own = typed.map(comparable).filter(Boolean);
+  if (field.clipped && own.some((text) => text.startsWith(rest))) return true;
+  for (const text of own.sort((a, b) => b.length - a.length)) rest = rest.replaceAll(text, "");
+  return rest === "";
 }
 
 function approvalStep(

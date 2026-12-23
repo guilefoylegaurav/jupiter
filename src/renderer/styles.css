@@ -511,6 +511,7 @@ h1 {
   flex: 0 1 auto;
 }
 .decision-where,
+.decision-draft,
 .decision-concern {
   font-size: 11px;
   line-height: 16px;
@@ -522,6 +523,9 @@ h1 {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.decision-draft {
+  font-weight: 500;
 }
 .decision-concern {
   color: var(--muted);

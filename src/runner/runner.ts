@@ -26,7 +26,8 @@ import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { Activity } from "../ui/models.js";
 import { parseAction, type Action } from "./action.js";
-import { approvalBasis, approvalRequest, describeControl } from "./approval.js";
+import { bindApproval, changedParts, type BoundPart } from "./approval-binding.js";
+import { approvalRequest, describeControl } from "./approval.js";
 import { prepareInput } from "./input.js";
 import type { AskUser, Target } from "./models.js";
 import { observeOutcome } from "./outcome.js";
@@ -36,12 +37,25 @@ export type { Approval, ApprovalRequest, AskUser, Target } from "./models.js";
 /** Above this many changed lines, or half the window, the model gets the whole window. */
 const MAX_DIFF_LINES = 40;
 
+/** What changed under an approval, for the model. */
+const PART_WORDS: Record<BoundPart, string> = {
+  session: "the helper session",
+  page: "the page",
+  target: "the control itself",
+  region: "the content around the control",
+  fields: "the text in a field",
+  overlays: "a dialog or menu",
+  selection: "the selected item or tab",
+};
+
 export type RunnerDeps = {
   helper: HelperProcess;
   target: Target;
   ask: AskUser;
   mode?: PermissionMode;
   permissions?: RunPermissions;
+  /** Texts typed so far in this run, shared by its windows; tells old drafts from new text. */
+  typed?: string[];
   /** Desktop selections namespace model-visible IDs; the helper still receives native IDs. */
   referencePrefix?: string;
   /** Real execution boundaries, never inferred from animation or model prose. */
@@ -54,9 +68,11 @@ export class HelperRunner implements ActionRunner {
   /** The window as the model last saw it, so a refusal can report only what is new. */
   private shown: WindowSnapshot | null = null;
   private readonly permissions: RunPermissions;
+  private readonly typed: string[];
 
   constructor(private readonly deps: RunnerDeps) {
     this.permissions = deps.permissions ?? { allowChanges: new Set() };
+    this.typed = deps.typed ?? [];
   }
 
   get windowTitle(): string | null {
@@ -96,7 +112,7 @@ export class HelperRunner implements ActionRunner {
     }
     const input = prepared.value;
     const permission = await this.authorize(action, input, current, signal);
-    if (!permission.ok) return refused(`refused: ${permission.message} Nothing was sent.`);
+    if (!permission.ok) return refused(`refused: ${permission.message}`);
     const node = current.nodes.find((item) => item.id === input.id) ?? null;
     this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
@@ -107,6 +123,7 @@ export class HelperRunner implements ActionRunner {
       nonce: randomUUID(),
       input: nativeInput(input, this.deps.referencePrefix ?? ""),
     });
+    if (input.op === "type" && result.kind !== "rejected") this.typed.push(input.text);
     return this.interpret(action, { input, result, waitedForUser: permission.value, signal });
   }
 
@@ -126,7 +143,7 @@ export class HelperRunner implements ActionRunner {
     if (decision.kind === "handover") {
       return {
         ok: false,
-        message: `${assessment.reason} Hand this step to the user; do not try another route.`,
+        message: `${assessment.reason} Hand this step to the user; do not try another route. Nothing was sent.`,
       };
     }
     if (decision.kind === "allow") return { ok: true, value: false };
@@ -138,20 +155,27 @@ export class HelperRunner implements ActionRunner {
       app,
       assessment,
       canAllowApp: decision.canAllowApp,
+      typed: this.typed,
     });
-    const basis = approvalBasis(snapshot);
+    const binding = bindApproval(snapshot, input);
     const answer = await this.deps.ask(request, signal);
     signal.throwIfAborted();
-    if (answer !== "yes" && answer !== "app") return { ok: false, message: "The user said no." };
+    if (answer !== "yes" && answer !== "app")
+      return { ok: false, message: "The user said no. Nothing was sent." };
     if (answer === "app" && !decision.canAllowApp) {
-      return { ok: false, message: "This action requires explicit one-time approval." };
+      return {
+        ok: false,
+        message: "This action requires explicit one-time approval. Nothing was sent.",
+      };
     }
     const current = await this.readWindow();
     signal.throwIfAborted();
-    if (approvalBasis(current) !== basis) {
+    const changed = changedParts(binding, current);
+    if (changed.length > 0) {
+      const what = changed.map(({ part }) => PART_WORDS[part]).join(", ");
       return {
         ok: false,
-        message: `The window or approval context changed while waiting. Read and replan.\n${windowText(current)}\n`,
+        message: `The user said yes, but ${what} changed before it could be sent, so the approval no longer applies. Nothing was sent. Check the window, then ask again if the action is still right. ${this.newSinceShown(current)}`,
       };
     }
     if (answer === "app" && decision.canAllowApp) {

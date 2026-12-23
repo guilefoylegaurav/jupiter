@@ -5,7 +5,7 @@ const MAX_ANCESTORS = 4;
 const MAX_CONTAINER_CHILDREN = 12;
 const MAX_NEARBY_TEXT = 6;
 const CONTAINERS = new Set(["group", "row", "cell", "dialog", "sheet", "popover"]);
-const BOUNDARIES = new Set(["window", "web", "scroll", "document"]);
+export const BOUNDARIES = new Set(["window", "web", "scroll", "document"]);
 
 /** Structural neighbours only. Never scan an entire page for sensitive words. */
 export function describeLocalContext(snapshot: WindowSnapshot, target: SnapshotNode): LocalContext {

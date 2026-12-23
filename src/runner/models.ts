@@ -22,7 +22,17 @@ export type ApprovalStep =
 /** Why the policy asks: a detected change, a protected setting or terminal, or an unknown effect. */
 export type ApprovalConcern = "submit" | "delete" | "upload" | "security" | "unclear";
 
-/** What the user is asked to approve, as plain data. Element IDs and field values never appear. */
+/** Text already in the form or message box, which approving would send. */
+export type ApprovalContent = {
+  label: string | null;
+  text: string;
+  /** The app exposed only the start of the text. */
+  clipped: boolean;
+  /** False when any of it was there before: an old draft, or something the user wrote. */
+  typedThisRun: boolean;
+};
+
+/** What the user is asked to approve, as plain data. Element IDs and secret fields never appear. */
 export type ApprovalRequest = {
   step: ApprovalStep;
   app: string;
@@ -32,6 +42,7 @@ export type ApprovalRequest = {
   reason: string;
   /** Up to a few nearby labels (names only) that place the control. */
   where: string[];
+  contents: ApprovalContent[];
   /** The answer "app" is refused for this request. */
   oneTimeOnly: boolean;
 };

@@ -1,5 +1,11 @@
 /** Presentation words for structured backend states. Pure; never changes delivered text. */
-import type { Activity, ApprovalControl, ApprovalRequest, ApprovalStep } from "../ui/models.js";
+import type {
+  Activity,
+  ApprovalContent,
+  ApprovalControl,
+  ApprovalRequest,
+  ApprovalStep,
+} from "../ui/models.js";
 
 /** Invisible format and direction characters could disguise displayed text. */
 const INVISIBLE = /[\p{Cf}\u2028\u2029]/gu;
@@ -110,6 +116,15 @@ export function approvalHeading(step: ApprovalStep): string {
     ? ` ${TEXT_ROLES.has(step.control.role) ? "in" : "on"} ${controlName(step.control)}`
     : "";
   return `Press ${keyName(step.key)}${times}${where}?`;
+}
+
+/** A warning about text the user might not expect to send; null when there is none. */
+export function contentNote(content: ApprovalContent): string | null {
+  const notes = [
+    content.typedThisRun ? "" : "Kestrel didn’t type all of this in this run. Check it first.",
+    content.clipped ? "The app shows Kestrel only the start of this text." : "",
+  ].filter(Boolean);
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 /** The concern; the policy's reason is added only where it says something the concern does not. */

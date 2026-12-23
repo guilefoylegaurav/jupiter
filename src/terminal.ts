@@ -45,8 +45,14 @@ function question(request: ApprovalRequest): string {
           ? `Type ${quote(step.text)}${control ? ` into${control}` : ""}`
           : `Press ${quote(step.key)}${step.repeat > 1 ? ` ×${String(step.repeat)}` : ""}${control ? ` on${control}` : ""}`;
   const where = request.where.length > 0 ? `\n  Near: ${request.where.map(quote).join(", ")}` : "";
+  const contents = request.contents
+    .map(({ text, clipped, typedThisRun }) => {
+      const origin = typedThisRun ? "" : " (not all typed by Kestrel in this run)";
+      return `\n  Text: ${quote(text)}${clipped ? "…" : ""}${origin}`;
+    })
+    .join("");
   const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
-  return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${where}${once}\n `;
+  return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${contents}${where}${once}\n `;
 }
 
 /** Escape terminal controls and invisible direction overrides, without altering delivered text. */
