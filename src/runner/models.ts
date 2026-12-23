@@ -14,6 +14,9 @@ export type ApprovalControl = { label: string | null; role: string };
 export type ApprovalStep =
   | { kind: "click"; control: ApprovalControl }
   | { kind: "double_click"; control: ApprovalControl }
+  | { kind: "right_click"; control: ApprovalControl }
+  /** Menu bar titles from the top down. */
+  | { kind: "menu"; path: string[] }
   /** `text` is exactly what would be typed. */
   | { kind: "type"; text: string; control: ApprovalControl | null }
   /** `key` is the requested combo, like "shift+tab"; presentation names it. */
@@ -40,7 +43,7 @@ export type ApprovalRequest = {
   concern: ApprovalConcern;
   /** One short sentence from the policy assessment. */
   reason: string;
-  /** Up to a few nearby labels (names only) that place the control. */
+  /** Up to a few nearby labels that place the control, or what a menu command would act on. */
   where: string[];
   contents: ApprovalContent[];
   /** The answer "app" is refused for this request. */

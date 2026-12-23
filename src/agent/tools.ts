@@ -31,6 +31,72 @@ const DOUBLE_CLICK: ToolSpec = {
   parameters: CLICK.parameters,
 };
 
+const RIGHT_CLICK: ToolSpec = {
+  name: "right_click",
+  description:
+    "Right-click an item to open its context menu. The menu's items then appear in the window text: click one, or close the menu with key escape.",
+  parameters: CLICK.parameters,
+};
+
+const SCROLL: ToolSpec = {
+  name: "scroll",
+  description:
+    "Scroll the area an item is in. Give the ID of the scroll area, page, list or text area itself, or of a visible item inside it. Use show instead when you already have the ID of the item you want to reach.",
+  parameters: {
+    type: "object",
+    properties: {
+      id: ITEM_ID,
+      direction: { type: "string", enum: ["up", "down", "left", "right"] },
+      pages: {
+        type: "integer",
+        minimum: 1,
+        maximum: 10,
+        description: "How far, in visible pages; default 1",
+      },
+    },
+    required: ["id", "direction"],
+    additionalProperties: false,
+  },
+};
+
+const SHOW: ToolSpec = {
+  name: "show",
+  description:
+    "Scroll an item into view, when the window text lists it but it is out of sight. Clicking a button or link does not need this first.",
+  parameters: CLICK.parameters,
+};
+
+const MENUS: ToolSpec = {
+  name: "menus",
+  description:
+    "List the items of one menu in the app's menu bar, such as File, Edit or View, with their shortcuts. Without menu, list only the menu names. Nothing is opened.",
+  parameters: {
+    type: "object",
+    properties: { menu: { type: "string", description: "A menu's name, such as View" } },
+    additionalProperties: false,
+  },
+};
+
+const MENU: ToolSpec = {
+  name: "menu",
+  description:
+    'Choose an item from the app\'s menu bar by its titles, such as ["View", "Zoom In"]. It acts on what is focused or selected in the window. Use this for commands you would otherwise do with a keyboard shortcut, such as copy, undo, find or a new window. If unsure of the titles, call menus first.',
+  parameters: {
+    type: "object",
+    properties: {
+      path: {
+        type: "array",
+        items: { type: "string" },
+        minItems: 2,
+        maxItems: 5,
+        description: "Titles from the menu bar down",
+      },
+    },
+    required: ["path"],
+    additionalProperties: false,
+  },
+};
+
 const TYPE: ToolSpec = {
   name: "type",
   description:
@@ -46,7 +112,7 @@ const TYPE: ToolSpec = {
 const KEY: ToolSpec = {
   name: "key",
   description:
-    "Move focus/caret with tab, shift+tab, arrows, home, end, pageup or pagedown. Enter/return/space may activate an observed focused button through a guarded click. Enter/return in the observed focused text field submits it (search, address bar, form or message), subject to permission. Other shortcuts are unsupported; click their observed control instead.",
+    "Move focus/caret with tab, shift+tab, arrows, home, end, pageup or pagedown. Enter/return/space may activate an observed focused button through a guarded click. Enter/return in the observed focused text field submits it (search, address bar, form or message), subject to permission. Escape closes an open menu, and only that. Other shortcuts are unsupported; use menu or click their observed control instead.",
   parameters: {
     type: "object",
     properties: {
@@ -87,7 +153,19 @@ const DONE: ToolSpec = {
 };
 
 /** Every tool, for every turn; the list never changes, so the prompt prefix stays cacheable. */
-export const TOOLS: ToolSpec[] = [CLICK, DOUBLE_CLICK, TYPE, KEY, READ, DONE];
+export const TOOLS: ToolSpec[] = [
+  CLICK,
+  DOUBLE_CLICK,
+  RIGHT_CLICK,
+  TYPE,
+  KEY,
+  SCROLL,
+  SHOW,
+  MENUS,
+  MENU,
+  READ,
+  DONE,
+];
 
 /** The salvage call's only tool. */
 export const DONE_ONLY: ToolSpec[] = [DONE];

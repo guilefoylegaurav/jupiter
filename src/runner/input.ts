@@ -1,8 +1,8 @@
 /** Bind model actions to observed destinations before assessment and helper delivery. */
 import type { Parsed } from "../agent/tools.js";
 import type { ActInput, Expect, SnapshotNode, WindowSnapshot } from "../helper/models.js";
-import { isTextEntry, webAncestor } from "../policy/context.js";
-import type { Action } from "./action.js";
+import { isTextEntry, scrollArea, webAncestor } from "../policy/context.js";
+import type { Direction, InputAction } from "./action.js";
 
 const NAVIGATION = new Set([
   "tab",
@@ -19,12 +19,18 @@ const NAVIGATION = new Set([
 const ACTIVATABLE = new Set(["button", "link", "menuitem", "checkbox", "radio", "tab"]);
 /** Containers that Mac apps mark as focused whether or not they have the keyboard. */
 const FOCUS_NOISE = new Set(["cell", "row", "column", "group", "list", "tree", "table"]);
+/** Scrolling over these can change their value instead of moving anything. */
+const WHEEL_CHANGES = new Set(["slider", "stepper", "popup", "combo"]);
+/** One wheel line moves about this many points (measured in TextEdit and Chrome, 2026-12-23). */
+const LINE_POINTS = { native: 10, web: 40 };
+/** Part of the visible area one page moves, so the last lines stay in view. */
+const PAGE_PART = 0.85;
 const SUBMISSION = new Set(["enter", "return"]);
 /** Hush's key parser names this key `enter` or `return`; send one spelling. */
 const SUBMISSION_COMBO = "return";
 
 export function prepareInput(
-  action: Exclude<Action, { tool: "read" }>,
+  action: Exclude<InputAction, { tool: "menu" }>,
   evidence: { planned: WindowSnapshot; latest: WindowSnapshot; current: WindowSnapshot },
 ): Parsed<ActInput> {
   const implicit = action.tool === "key" || action.id === null;
@@ -36,9 +42,13 @@ export function prepareInput(
   ) {
     return fail("The helper session or window changed. Read and replan.");
   }
-  const original = implicit
-    ? focused(evidence.latest)
-    : evidence.planned.nodes.find((node) => node.id === action.id && !node.dup);
+  const escapes = action.tool === "key" && action.combo.trim().toLowerCase() === "escape";
+  const original = escapes
+    ? openMenu(evidence.latest)
+    : implicit
+      ? focused(evidence.latest)
+      : evidence.planned.nodes.find((node) => node.id === action.id && !node.dup);
+  if (escapes && !original) return fail("Escape only closes an open menu, and none is open.");
   if (!original?.id || original.ctx === null) {
     return fail("The action has no uniquely identified, guardable destination. Read again.");
   }
@@ -50,7 +60,7 @@ export function prepareInput(
   if (current.states.includes("disabled") && !isPointerOnly(action, current)) {
     return fail("The destination is disabled.");
   }
-  if (implicit && focused(evidence.current)?.id !== original.id) {
+  if (implicit && !escapes && focused(evidence.current)?.id !== original.id) {
     return fail("Keyboard focus changed. Read and replan.");
   }
   const expect: Expect = { role: original.role, name: original.name ?? "", ctx: original.ctx };
@@ -63,6 +73,25 @@ export function prepareInput(
   }
   if (action.tool === "double_click") {
     return { ok: true, value: { op: "click_point", id: original.id, expect, count: 2 } };
+  }
+  if (action.tool === "right_click" || action.tool === "show") {
+    return { ok: true, value: { op: action.tool, id: original.id, expect } };
+  }
+  if (action.tool === "scroll") {
+    if (WHEEL_CHANGES.has(current.role)) {
+      return fail("Scrolling over this control could change it. Scroll the area around it.");
+    }
+    const lines = pageLines(evidence.current, current, action.direction);
+    return {
+      ok: true,
+      value: { op: "scroll", id: original.id, expect, ...lines, repeat: action.pages },
+    };
+  }
+  if (escapes) {
+    return {
+      ok: true,
+      value: { op: "key", combo: "escape", repeat: 1, id: original.id, expect },
+    };
   }
 
   const combo = action.combo.trim().toLowerCase();
@@ -81,7 +110,7 @@ export function prepareInput(
   }
   if (!NAVIGATION.has(combo)) {
     return fail(
-      "The helper cannot bind this key or shortcut to its focused destination; Return is supported only in a focused text field. Click the actual control instead, or let the user perform the key.",
+      "The helper cannot bind this key or shortcut to its focused destination; Return is supported only in a focused text field. Use menu or click the actual control instead, or let the user perform the key.",
     );
   }
   return {
@@ -106,6 +135,27 @@ function focused(snapshot: WindowSnapshot): SnapshotNode | undefined {
   return field && others.length === 0 && isTextEntry(field) ? field : undefined;
 }
 
+/** The outermost open menu; its submenus are listed inside it. */
+function openMenu(snapshot: WindowSnapshot): SnapshotNode | undefined {
+  return snapshot.nodes.find((node) => node.role === "menu" && !node.dup);
+}
+
+/** Wheel lines for one page. */
+function pageLines(
+  snapshot: WindowSnapshot,
+  target: SnapshotNode,
+  direction: Direction,
+): { dx: number; dy: number } {
+  const area = scrollArea(snapshot, target).frame ?? snapshot.frame;
+  const web = target.role === "web" || webAncestor(snapshot, target) !== null;
+  const sideways = direction === "left" || direction === "right";
+  const page = sideways ? Math.min(area.w, snapshot.frame.w) : Math.min(area.h, snapshot.frame.h);
+  const points = page * PAGE_PART;
+  const count = Math.max(1, Math.round(points / (web ? LINE_POINTS.web : LINE_POINTS.native)));
+  const lines = direction === "up" || direction === "left" ? -count : count;
+  return sideways ? { dx: lines, dy: 0 } : { dx: 0, dy: lines };
+}
+
 function sameTarget(before: SnapshotNode, after: SnapshotNode): boolean {
   return before.role === after.role && before.name === after.name && before.ctx === after.ctx;
 }
@@ -114,7 +164,9 @@ function sameTarget(before: SnapshotNode, after: SnapshotNode): boolean {
  * Photos marks every picture as disabled although clicking works. Such an item offers no
  * press to be disabled; a pointer click on one that really is inert does nothing.
  */
-function isPointerOnly(action: Action, node: SnapshotNode): boolean {
+function isPointerOnly(action: InputAction, node: SnapshotNode): boolean {
+  // Neither presses the item: a context menu or a scroll works on a disabled one too.
+  if (["right_click", "scroll", "show"].includes(action.tool)) return true;
   const clicks = action.tool === "click" || action.tool === "double_click";
   return clicks && !node.actions.includes("press") && !isTextEntry(node);
 }

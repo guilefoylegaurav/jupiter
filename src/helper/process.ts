@@ -7,6 +7,7 @@ import {
   type ActResult,
   type AppInfo,
   type HelperFailure,
+  type MenuEntry,
   type WindowInfo,
   type WindowSnapshot,
 } from "./models.js";
@@ -15,6 +16,7 @@ import {
   failureOf,
   parseActReply,
   parseApps,
+  parseMenus,
   parsePing,
   parseSnapshot,
   parseWindows,
@@ -121,6 +123,11 @@ export class HelperProcess {
 
   async windows(pid: number): Promise<WindowInfo[]> {
     return parseWindows(await this.request({ cmd: "windows", pid }, TIMEOUT_MS.list));
+  }
+
+  /** Every menu bar item of an app, without opening a menu. */
+  async menus(pid: number): Promise<MenuEntry[]> {
+    return parseMenus(await this.request({ cmd: "menus", pid }, TIMEOUT_MS.list));
   }
 
   /** Reads one window. The helper records this read as delivered to the caller. */

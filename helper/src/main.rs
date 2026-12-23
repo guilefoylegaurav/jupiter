@@ -26,7 +26,8 @@
 //!   `{"ok":false,"sent":false,"error":{"kind":"rejected","reason":
 //!   "retired|changed|unknown|never_shown|duplicate"}}`.
 //!   Ops: `press`, `select`, `focus`, `take_focus`, `show_menu`, `show`,
-//!   `set_value`, `type`, `key`, `click`, `click_point`, `scroll`; `menu`
+//!   `set_value`, `type`, `key`, `click`, `click_point`, `right_click`,
+//!   `scroll` (`dx`,`dy` lines over the visible part of the element, `repeat` times); `menu`
 //!   (`path`); `lane`, `unlane`, `hand_over`; and at window points, which need
 //!   `expect_size:[w,h]`: `click_at` (`x`,`y`,`button`?,`count`?), `scroll_at`
 //!   (`x`,`y`,`dx`,`dy`), `drag` (`from`,`to`), `timeline` (`events`, Hush's
@@ -54,6 +55,7 @@
 //! - Validation cannot catch a change that the accessibility tree has not yet
 //!   reported (a lag of under 20 ms was measured in Chrome).
 
+mod pointer;
 mod registry;
 mod tools;
 
@@ -63,13 +65,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use hush_core::{
-    Actions, AppInfo, Error, KeyCombo, Node, Op, Pace, Platform, Poll, Rect, Role, Settle, States,
-    WindowInfo,
+    Actions, AppInfo, Button, Error, KeyCombo, Node, Op, Pace, Platform, Poll, Rect, Role, Settle,
+    States, WindowInfo,
 };
 use hush_macos::{Element, Handle, MacPlatform};
 use serde_json::{Value, json};
 
-use registry::{Observation, Sig, Verdict, WindowRegistry, clip, visible_for_pointer};
+use pointer::{pointer_checks, visible_center};
+use registry::{Observation, Sig, Verdict, WindowRegistry, clip};
 
 type Nodes = Vec<Node<Option<Element>>>;
 
@@ -78,6 +81,10 @@ static TERMINATED: AtomicBool = AtomicBool::new(false);
 extern "C" fn on_signal(_: libc::c_int) {
     TERMINATED.store(true, Ordering::SeqCst);
 }
+
+/// Pause between the wheel events of one scroll: Chrome merges events that arrive together and
+/// then moves a single page.
+const SCROLL_GAP: Duration = Duration::from_millis(120);
 
 struct Helper {
     platform: MacPlatform,
@@ -370,9 +377,36 @@ impl Helper {
     ) -> hush_core::Result<()> {
         self.platform.perform(app, win, op)?;
         for next in then {
+            if matches!(next, Op::Scroll { .. }) {
+                std::thread::sleep(SCROLL_GAP);
+            }
             self.platform.perform(app, win, next)?;
         }
         Ok(())
+    }
+
+    /// A right-click by element: its own menu action, or a pointer click at `at` when the
+    /// element has no such action. macOS refuses a missing action before doing anything, so
+    /// the pointer click is never a second attempt at something already sent.
+    fn right_click(
+        &self,
+        app: &AppInfo,
+        win: &WindowInfo,
+        op: Op<'_, Handle>,
+        at: Option<(f64, f64)>,
+    ) -> (hush_core::Result<()>, &'static str) {
+        match (self.platform.perform(app, win, op), at) {
+            (Err(Error::Unsupported(_)), Some((x, y))) => {
+                let click = Op::Click {
+                    x,
+                    y,
+                    button: Button::Right,
+                    count: 1,
+                };
+                (self.platform.perform(app, win, click), "pointer_click")
+            }
+            (result, _) => (result, "show_menu"),
+        }
     }
 
     fn build_op<'a>(
@@ -382,6 +416,7 @@ impl Helper {
         handle: Option<&'a Handle>,
         node: Option<&Node<Option<Element>>>,
         path: &'a [String],
+        at: Option<(f64, f64)>,
     ) -> Res<(Op<'a, Handle>, &'static str, Vec<Op<'a, Handle>>)> {
         let need = |what: &str| {
             handle.ok_or_else(|| err("bad_request", format!("{what} needs an element id")))
@@ -503,14 +538,15 @@ impl Helper {
                 )
             }
             "scroll" => {
-                let n = node.ok_or_else(|| err("bad_request", "scroll needs an element id"))?;
-                let f = n
-                    .frame
-                    .ok_or_else(|| err("unsupported", "element has no frame"))?;
-                let (x, y) = f.center();
+                let (x, y) = at.ok_or_else(|| err("bad_request", "scroll needs an element id"))?;
                 let (dx, dy) = scroll_lines(req);
-                (Op::Scroll { x, y, dx, dy }, "scroll", vec![])
+                // Chrome moves at most one page per wheel event, so a longer way takes several.
+                let more = req.get("repeat").and_then(Value::as_u64).unwrap_or(1);
+                let again = (1..more.clamp(1, 20)).map(|_| Op::Scroll { x, y, dx, dy });
+                (Op::Scroll { x, y, dx, dy }, "scroll", again.collect())
             }
+            // `Helper::right_click` clicks instead when the element has no menu action.
+            "right_click" => (Op::ShowMenu(need("right_click")?), "show_menu", vec![]),
             other => return Err(err("bad_request", format!("unknown op \"{other}\""))),
         })
     }
@@ -714,9 +750,18 @@ impl Helper {
             let i = index.ok_or_else(|| err("bad_request", "click_point needs an element id"))?;
             pointer_checks(&nodes, i, &win)?;
         }
+        let at = match (op_name.as_str(), index) {
+            ("scroll", Some(i)) => Some(visible_center(&nodes, i, &win)?),
+            // Only a fallback: without a clear point, the menu action is all there is.
+            ("right_click", Some(i)) => pointer_checks(&nodes, i, &win)
+                .ok()
+                .and(nodes[i].frame)
+                .map(|f| f.center()),
+            _ => None,
+        };
         let built = match &events {
             Some(_) => None,
-            None => Some(self.build_op(req, &op_name, handle.as_ref(), node, &path)?),
+            None => Some(self.build_op(req, &op_name, handle.as_ref(), node, &path, at)?),
         };
         let validate_ms = ms(t_val);
 
@@ -727,6 +772,7 @@ impl Helper {
         let before = self.platform.activity(&app);
         let t_perform = Instant::now();
         let (performed, route) = match built {
+            Some((op, _, _)) if op_name == "right_click" => self.right_click(&app, &win, op, at),
             Some((op, route, then)) => (self.perform_all(&app, &win, op, then), route),
             None => {
                 let played = self
@@ -763,6 +809,7 @@ impl Helper {
         if let Err(e) = performed {
             let mut v = match op_name.as_str() {
                 "menu" => tools::menu_error(e),
+                "show" | "show_menu" | "right_click" => tools::action_error(e),
                 _ => tools::sent(e),
             };
             v["id"] = id.map_or(Value::Null, |i| json!(format!("e{i}")));
@@ -923,92 +970,6 @@ fn rejected(kind: &str, id: u64, planned: Option<&Sig>, current: Option<&Sig>, w
         "planned": planned.map(sig_json),
         "current": current.map(sig_json),
     })
-}
-
-/// Hit-test the pointer click before sending it. The point must be on a
-/// visible, in-window part of the element, clipped by no scroll ancestor, and
-/// no other press/select/link element that is not its ancestor or descendant
-/// may contain the point.
-fn pointer_checks(nodes: &Nodes, i: usize, win: &WindowInfo) -> Res<()> {
-    let n = &nodes[i];
-    if !visible_for_pointer(n) {
-        return Err(err(
-            "not_visible",
-            "element is hidden, off screen or scrolled out; nothing was sent",
-        ));
-    }
-    let f = n.frame.unwrap_or_default();
-    let (x, y) = f.center();
-    let w = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: win.frame.w,
-        h: win.frame.h,
-    };
-    let inside = |r: &Rect| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-    if !inside(&w) {
-        return Err(err(
-            "not_visible",
-            "click point is outside the window; nothing was sent",
-        ));
-    }
-    // The same accessibility object can be listed in two places (Chromium
-    // lists a table's text under its cell and again under its row). Every
-    // listing of the target counts as the target for the ancestor and
-    // descendant tests.
-    let same: Vec<usize> = (0..nodes.len())
-        .filter(|&j| j == i || (n.handle.is_some() && nodes[j].handle == n.handle))
-        .collect();
-    let mut ancestors = HashSet::new();
-    for &s in &same {
-        let mut c = nodes[s].parent;
-        while let Some(p) = c {
-            ancestors.insert(p);
-            if nodes[p].role == Role::ScrollArea || nodes[p].role == Role::WebArea {
-                if let Some(pf) = nodes[p].frame {
-                    if !pf.is_empty() && !inside(&pf) {
-                        return Err(err(
-                            "not_visible",
-                            "click point is clipped by a scroll area; nothing was sent",
-                        ));
-                    }
-                }
-            }
-            c = nodes[p].parent;
-        }
-    }
-    let mut descendants = HashSet::new();
-    for (j, m) in nodes.iter().enumerate() {
-        let mut c = m.parent;
-        while let Some(p) = c {
-            if same.contains(&p) {
-                descendants.insert(j);
-                break;
-            }
-            c = nodes[p].parent;
-        }
-    }
-    for (j, m) in nodes.iter().enumerate() {
-        if same.contains(&j) || ancestors.contains(&j) || descendants.contains(&j) {
-            continue;
-        }
-        let clickable = m.actions.has(Actions::PRESS)
-            || m.actions.has(Actions::SELECT)
-            || matches!(m.role, Role::Link | Role::Button | Role::Row);
-        if clickable && visible_for_pointer(m) && m.frame.is_some_and(|r| inside(&r)) {
-            // Same-row overlap with a row that contains the target is fine
-            // (ancestors are skipped); a different clickable thing is not.
-            return Err(err(
-                "ambiguous_point",
-                format!(
-                    "another clickable {:?} {:?} also covers the click point; nothing was sent",
-                    m.role.word(),
-                    m.name
-                ),
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn node_json(

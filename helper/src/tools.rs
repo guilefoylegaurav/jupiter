@@ -327,11 +327,25 @@ pub fn sent(e: hush_core::Error) -> Value {
     v
 }
 
-/// Hush looks up the whole menu path before pressing anything, so an item
-/// that is not there means nothing was sent.
-pub fn menu_error(e: hush_core::Error) -> Value {
-    let missing = matches!(e, hush_core::Error::NotFound(_));
+/// macOS refuses an accessibility action the element does not have before
+/// doing anything, so `Unsupported` means nothing was sent.
+pub fn action_error(e: hush_core::Error) -> Value {
+    let refused = matches!(e, hush_core::Error::Unsupported(_));
     let mut v = sent(e);
-    v["sent"] = json!(!missing);
+    v["sent"] = json!(!refused);
+    v
+}
+
+/// Hush looks up the whole menu path and checks the item is enabled before
+/// pressing anything, so either failure means nothing was sent. The disabled
+/// case has no error kind of its own; the text is that of the pinned Hush.
+pub fn menu_error(e: hush_core::Error) -> Value {
+    let refused = match &e {
+        hush_core::Error::NotFound(_) => true,
+        hush_core::Error::Failed(m) => m.ends_with("is disabled right now"),
+        _ => false,
+    };
+    let mut v = sent(e);
+    v["sent"] = json!(!refused);
     v
 }

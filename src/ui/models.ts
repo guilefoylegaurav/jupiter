@@ -16,6 +16,11 @@ export type Activity =
   | { kind: "reading" }
   | { kind: "thinking" }
   | { kind: "clicking"; control: string | null }
+  | { kind: "right-clicking"; control: string | null }
+  | { kind: "scrolling" }
+  | { kind: "reading-menus" }
+  /** The chosen item's title, like "Zoom In". */
+  | { kind: "menu"; item: string }
   /** The field's label only, never the typed text. */
   | { kind: "typing"; field: string | null }
   /** The raw combo, like "shift+tab". */

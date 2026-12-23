@@ -74,6 +74,16 @@ export function activityText(activity: Activity): string {
       return "Thinking…";
     case "clicking":
       return activity.control === null ? "Clicking" : `Clicking ${quoted(activity.control)}`;
+    case "right-clicking":
+      return activity.control === null
+        ? "Right-clicking"
+        : `Right-clicking ${quoted(activity.control)}`;
+    case "scrolling":
+      return "Scrolling";
+    case "reading-menus":
+      return "Looking through the menus";
+    case "menu":
+      return `Choosing ${quoted(activity.item)}`;
     case "typing":
       return activity.field === null ? "Typing" : `Typing in ${quoted(activity.field)}`;
     case "key":
@@ -108,6 +118,8 @@ function controlName(control: ApprovalControl): string {
 export function approvalHeading(step: ApprovalStep): string {
   if (step.kind === "click") return `Click ${controlName(step.control)}?`;
   if (step.kind === "double_click") return `Double-click ${controlName(step.control)}?`;
+  if (step.kind === "right_click") return `Right-click ${controlName(step.control)}?`;
+  if (step.kind === "menu") return `Choose ${quoted(step.path.join(" › "))}?`;
   if (step.kind === "type") {
     return step.control ? `Type into ${controlName(step.control)}?` : "Type this text?";
   }

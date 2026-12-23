@@ -1,11 +1,11 @@
 /** Turns an action into a question: bounded labels and the text that would be sent, never IDs. */
 import type { SnapshotNode, WindowSnapshot } from "../helper/models.js";
-import { comparable, fieldText, type FieldText } from "../observation/field.js";
+import { comparable, fieldText, insideText, type FieldText } from "../observation/field.js";
 import { windowTitle } from "../observation/render.js";
 import { isSecretLabel } from "../policy/assess.js";
 import { contextNames, describeLocalContext, isTextEntry } from "../policy/context.js";
 import type { Assessment } from "../policy/models.js";
-import type { Action } from "./action.js";
+import type { InputAction } from "./action.js";
 import { approvalRegion, itemsIn } from "./approval-binding.js";
 import type {
   ApprovalConcern,
@@ -48,7 +48,7 @@ const ROLE_WORDS = new Map([
 ]);
 
 export function approvalRequest(options: {
-  action: Exclude<Action, { tool: "read" }>;
+  action: InputAction;
   node: SnapshotNode | null;
   snapshot: WindowSnapshot;
   app: string;
@@ -66,8 +66,8 @@ export function approvalRequest(options: {
     window: windowTitle(snapshot),
     concern,
     reason: assessment.reason,
-    where: node ? whereLabels(snapshot, node) : [],
-    contents: node && sends ? approvalContents(snapshot, action, node, typed) : [],
+    where: node ? whereLabels(snapshot, node) : selectedLabels(snapshot),
+    contents: sends ? approvalContents(snapshot, action, node, typed) : [],
     oneTimeOnly: !canAllowApp,
   };
 }
@@ -77,19 +77,27 @@ export function describeControl(node: SnapshotNode): ApprovalControl {
   return { label: label === "" ? null : label, role: ROLE_WORDS.get(node.role) ?? "control" };
 }
 
-/** What approving would send: the filled-in fields around a button, or the field Return is for. */
+/**
+ * What approving would send: the filled-in fields around a button, the field Return is for, or
+ * for a menu command every field, because it names no part of the window.
+ */
 function approvalContents(
   snapshot: WindowSnapshot,
-  action: Exclude<Action, { tool: "read" }>,
-  node: SnapshotNode,
+  action: InputAction,
+  node: SnapshotNode | null,
   typed: readonly string[],
 ): ApprovalContent[] {
   const region =
-    action.tool === "click" || action.tool === "double_click"
+    node && (action.tool === "click" || action.tool === "double_click")
       ? approvalRegion(snapshot, node.id)
       : null;
+  const items = region
+    ? itemsIn(snapshot, region)
+    : node
+      ? [node]
+      : snapshot.nodes.filter((item) => !item.dup);
   return (
-    (region ? itemsIn(snapshot, region) : [node])
+    items
       .filter((item) => isTextEntry(item) && item.role !== "password")
       .filter((item) => !isSecretLabel(item.name ?? ""))
       .map((item) => ({ label: describeControl(item).label, ...fieldText(snapshot, item) }))
@@ -110,12 +118,13 @@ function isTyped(field: FieldText, typed: readonly string[]): boolean {
   return rest === "";
 }
 
-function approvalStep(
-  action: Exclude<Action, { tool: "read" }>,
-  node: SnapshotNode | null,
-): ApprovalStep {
+function approvalStep(action: InputAction, node: SnapshotNode | null): ApprovalStep {
+  if (action.tool === "menu") return { kind: "menu", path: action.path.map(plainLabel) };
+  if (action.tool === "scroll" || action.tool === "show") {
+    throw new Error("Scrolling is always routine and never asks.");
+  }
   const control = node ? describeControl(node) : null;
-  if (action.tool === "click" || action.tool === "double_click") {
+  if (action.tool !== "type" && action.tool !== "key") {
     return { kind: action.tool, control: control ?? { label: null, role: "control" } };
   }
   if (action.tool === "type") return { kind: "type", text: action.text, control };
@@ -142,6 +151,15 @@ function whereLabels(snapshot: WindowSnapshot, node: SnapshotNode): string[] {
   const labels = contextNames(describeLocalContext(snapshot, node))
     .map(plainLabel)
     .filter((label) => label !== "" && label !== own);
+  return [...new Set(labels)].slice(0, MAX_WHERE_LABELS);
+}
+
+/** What a menu command would act on, such as the file a Move to Trash would delete. */
+function selectedLabels(snapshot: WindowSnapshot): string[] {
+  const labels = snapshot.nodes
+    .filter((node) => !node.dup && node.states.includes("selected"))
+    .map((node) => plainLabel(node.name ?? insideText(snapshot, node)))
+    .filter((label) => label !== "");
   return [...new Set(labels)].slice(0, MAX_WHERE_LABELS);
 }
 

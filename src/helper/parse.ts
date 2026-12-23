@@ -10,6 +10,7 @@ import {
   type Expect,
   type Frame,
   type HelperFailure,
+  type MenuEntry,
   type SnapshotNode,
   type WindowInfo,
   type WindowSnapshot,
@@ -57,6 +58,17 @@ export function parseWindows(reply: Reply): WindowInfo[] {
       main: bool(win, "main"),
       minimized: bool(win, "minimized"),
       frame: frame(win.frame, "frame"),
+    };
+  });
+}
+
+export function parseMenus(reply: Reply): MenuEntry[] {
+  return list(reply, "menus").map((item) => {
+    const entry = object(item, "menus[]");
+    return {
+      path: strings(entry, "path"),
+      shortcut: strOrNull(entry, "shortcut"),
+      enabled: bool(entry, "enabled"),
     };
   });
 }

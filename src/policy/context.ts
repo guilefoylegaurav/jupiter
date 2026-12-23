@@ -57,6 +57,17 @@ export function isEditorSurface(snapshot: WindowSnapshot, node: SnapshotNode): b
   );
 }
 
+/** The scroll area or page that moves when the wheel turns over this item; else the item. */
+export function scrollArea(snapshot: WindowSnapshot, node: SnapshotNode): SnapshotNode {
+  const byIndex = new Map(snapshot.nodes.map((item) => [item.i, item]));
+  let current: SnapshotNode | undefined = node;
+  while (current) {
+    if (current.role === "scroll" || current.role === "web") return current;
+    current = current.parent === null ? undefined : byIndex.get(current.parent);
+  }
+  return node;
+}
+
 /** The web page an item belongs to; null for the browser's own controls and native apps. */
 export function webAncestor(snapshot: WindowSnapshot, node: SnapshotNode): SnapshotNode | null {
   const byIndex = new Map(snapshot.nodes.map((item) => [item.i, item]));

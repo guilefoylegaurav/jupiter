@@ -38,8 +38,21 @@ type Selection = {
   raised: boolean;
 };
 
-/** Reading a candidate window stays in the background; only acting in it brings it forward. */
-const INPUT_TOOLS = new Set(["click", "double_click", "type", "key"]);
+/**
+ * Reading a candidate window stays in the background; acting in it brings it forward. So does
+ * listing menus: apps in the background report most of their menu items as disabled.
+ */
+const FRONT_TOOLS = new Set([
+  "click",
+  "double_click",
+  "right_click",
+  "type",
+  "key",
+  "scroll",
+  "show",
+  "menus",
+  "menu",
+]);
 
 /** One run's inventory references, selected window, and per-app allowance state. */
 export class DesktopRunner implements ActionRunner {
@@ -87,7 +100,7 @@ export class DesktopRunner implements ActionRunner {
         return refused("The target changed in this reply. Observe its new contents before acting.");
       }
       await validateApplication(this.options.helper, active.target, signal);
-      if (INPUT_TOOLS.has(call.name) && !active.raised) {
+      if (FRONT_TOOLS.has(call.name) && !active.raised) {
         active.raised = true;
         const raised = await raiseWindow(active.target, signal);
         this.options.trace?.({

@@ -3,7 +3,7 @@
 import { createInterface } from "node:readline/promises";
 
 import type { ActionResult, LoopEvent, TaskEnd } from "./agent/models.js";
-import type { Approval, ApprovalRequest, AskUser } from "./runner/runner.js";
+import type { Approval, ApprovalRequest, ApprovalStep, AskUser } from "./runner/models.js";
 
 /**
  * Asks on stdin. While a question is open the terminal is in raw mode, so Ctrl-C reaches
@@ -32,18 +32,7 @@ export function terminalAsker(onInterrupt: () => void): AskUser {
 }
 
 function question(request: ApprovalRequest): string {
-  const { step } = request;
-  const control = step.control
-    ? ` ${step.control.role}${step.control.label === null ? "" : ` ${quote(step.control.label)}`}`
-    : "";
-  const action =
-    step.kind === "click"
-      ? `Click${control}`
-      : step.kind === "double_click"
-        ? `Double-click${control}`
-        : step.kind === "type"
-          ? `Type ${quote(step.text)}${control ? ` into${control}` : ""}`
-          : `Press ${quote(step.key)}${step.repeat > 1 ? ` ×${String(step.repeat)}` : ""}${control ? ` on${control}` : ""}`;
+  const action = stepText(request.step);
   const where = request.where.length > 0 ? `\n  Near: ${request.where.map(quote).join(", ")}` : "";
   const contents = request.contents
     .map(({ text, clipped, typedThisRun }) => {
@@ -53,6 +42,27 @@ function question(request: ApprovalRequest): string {
     .join("");
   const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
   return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${contents}${where}${once}\n `;
+}
+
+function stepText(step: ApprovalStep): string {
+  if (step.kind === "menu") return `Choose menu ${step.path.map(quote).join(" > ")}`;
+  const control = step.control
+    ? ` ${step.control.role}${step.control.label === null ? "" : ` ${quote(step.control.label)}`}`
+    : "";
+  switch (step.kind) {
+    case "click":
+      return `Click${control}`;
+    case "double_click":
+      return `Double-click${control}`;
+    case "right_click":
+      return `Right-click${control}`;
+    case "type":
+      return `Type ${quote(step.text)}${control ? ` into${control}` : ""}`;
+    case "key": {
+      const times = step.repeat > 1 ? ` ×${String(step.repeat)}` : "";
+      return `Press ${quote(step.key)}${times}${control ? ` on${control}` : ""}`;
+    }
+  }
 }
 
 /** Escape terminal controls and invisible direction overrides, without altering delivered text. */

@@ -83,7 +83,11 @@ function gather(
   return {
     session: [snapshot.session, snapshot.pid, snapshot.window],
     page: [stableTitle(windowTitle(snapshot)), stableTitle(web?.name ?? "")],
-    target: target && [...describe(target, targetStates), target.ctx],
+    // A menu command goes to whatever has the keyboard.
+    target:
+      input.op === "menu"
+        ? items.filter((node) => node.states.includes("focused")).map((node) => node.id)
+        : target && [...describe(target, targetStates), target.ctx],
     region:
       region &&
       itemsIn(snapshot, region)

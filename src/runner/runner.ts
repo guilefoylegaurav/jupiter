@@ -13,31 +13,41 @@ import {
   HelperError,
   type ActInput,
   type ActResult,
-  type Expect,
-  type SnapshotNode,
   type WindowSnapshot,
 } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
-import { diffSnapshots, openedBy, renderChanges, type Change } from "../observation/diff.js";
+import { diffSnapshots, openedBy, renderChanges } from "../observation/diff.js";
 import { renderSnapshot } from "../observation/render.js";
 import { assess } from "../policy/assess.js";
-import { isTextEntry } from "../policy/context.js";
+import { isTextEntry, webAncestor } from "../policy/context.js";
 import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import { traceAsker } from "../trace/instrument.js";
 import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
-import { parseAction, type Action } from "./action.js";
+import { parseAction, type InputAction } from "./action.js";
 import { bindApproval, changedParts, type BoundPart } from "./approval-binding.js";
-import { approvalRequest, describeControl } from "./approval.js";
+import { approvalRequest } from "./approval.js";
 import { prepareInput } from "./input.js";
+import { DISABLED, prepareMenu, renderMenus } from "./menus.js";
 import type { AskUser, Target } from "./models.js";
-import { observeOutcome } from "./outcome.js";
+import {
+  changesText,
+  dispatchActivity,
+  expectText,
+  receipt,
+  scrollText,
+  windowText,
+} from "./report.js";
+import { contentMoved, observeOutcome, type Settling } from "./outcome.js";
+import { pause } from "./pause.js";
 
 export type { Approval, ApprovalRequest, AskUser, Target } from "./models.js";
 
-/** Above this many changed lines, or half the window, the model gets the whole window. */
-const MAX_DIFF_LINES = 40;
+/** Waits before looking again at a menu item that is disabled. */
+const MENU_WAITS_MS = [150, 300];
+/** Smaller windows are helpers like the Writing Tools bubble, not something a command opened. */
+const MIN_WINDOW_POINTS = 100;
 
 /** What changed under an approval, for the model. */
 const PART_WORDS: Record<BoundPart, string> = {
@@ -101,13 +111,16 @@ export class HelperRunner implements ActionRunner {
     signal.throwIfAborted();
     const action = parsed.value;
     if (action.tool === "read") return this.read();
+    if (action.tool === "menus") return this.listMenus(action.menu);
 
     const planned = this.planned;
     if (planned === null) throw new Error("run() before initialContext()");
     const latest = this.latest ?? planned;
     const current = await this.readWindow();
     signal.throwIfAborted();
-    const prepared = prepareInput(action, { planned, latest, current });
+    const evidence = { planned, latest, current };
+    const prepared = await this.prepare(action, evidence, signal);
+    signal.throwIfAborted();
     if (!prepared.ok) {
       this.deps.trace?.({
         type: "input.refused",
@@ -126,7 +139,15 @@ export class HelperRunner implements ActionRunner {
     const input = prepared.value;
     const permission = await this.authorize(action, input, current, signal);
     if (!permission.ok) return refused(`refused: ${permission.message}`);
-    const node = current.nodes.find((item) => item.id === input.id) ?? null;
+    // The menus can change while the user decides; the window itself was checked again above.
+    if (permission.value && action.tool === "menu") {
+      const again = await this.prepare(action, evidence, signal);
+      signal.throwIfAborted();
+      if (!again.ok) return refused(`refused: ${again.message} Nothing was sent.`);
+    }
+    const windows = input.op === "menu" ? await this.windowIds() : null;
+    signal.throwIfAborted();
+    const node = current.nodes.find((item) => item.id !== null && item.id === input.id) ?? null;
     this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
     const dispatchStarted = performance.now();
@@ -160,12 +181,82 @@ export class HelperRunner implements ActionRunner {
         result.kind === "rejected" ? { reason: result.reason, message: result.message } : undefined,
     });
     if (input.op === "type" && result.kind !== "rejected") this.typed.push(input.text);
-    return this.interpret(action, { input, result, waitedForUser: permission.value, signal });
+    const outcome = await this.interpret(action, {
+      input,
+      result,
+      waitedForUser: permission.value,
+      signal,
+    });
+    return windows === null ? outcome : this.withNewWindow(outcome, windows);
+  }
+
+  private async prepare(
+    action: InputAction,
+    evidence: { planned: WindowSnapshot; latest: WindowSnapshot; current: WindowSnapshot },
+    signal: AbortSignal,
+  ): Promise<Parsed<ActInput>> {
+    if (action.tool !== "menu") return prepareInput(action, evidence);
+    try {
+      const look = async (): Promise<Parsed<ActInput>> =>
+        prepareMenu(action.path, await this.deps.helper.menus(this.deps.target.pid), evidence);
+      let prepared = await look();
+      for (const wait of MENU_WAITS_MS) {
+        if (prepared.ok || prepared.message !== DISABLED || signal.aborted) break;
+        await pause(wait, signal);
+        prepared = await look();
+      }
+      return prepared;
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      return { ok: false, message: `The app's menus could not be read (${error.message}).` };
+    }
+  }
+
+  /** Metadata, like the desktop inventory: it says nothing about an earlier action's outcome. */
+  private async listMenus(menu: string | null): Promise<ActionResult> {
+    this.deps.onProgress?.({ stage: "reading", activity: { kind: "reading-menus" } });
+    try {
+      const entries = await this.deps.helper.menus(this.deps.target.pid);
+      // Coming to the front can move the focus, which a menu command depends on.
+      const current = await this.readWindow();
+      return {
+        kind: "context",
+        text: `Menu bar (nothing was opened):\n${wrapScreen(renderMenus(entries, menu))}\n${this.newSinceShown(current)}`,
+      };
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      return refused(`error: the menus could not be read: ${error.message}`);
+    }
+  }
+
+  /** The app's windows, or null when they cannot be listed; only used as extra evidence. */
+  private async windowIds(): Promise<Set<number> | null> {
+    try {
+      const windows = await this.deps.helper.windows(this.deps.target.pid);
+      const shown = windows.filter(({ frame }) => Math.min(frame.w, frame.h) >= MIN_WINDOW_POINTS);
+      return new Set(shown.map(({ id }) => id));
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      return null;
+    }
+  }
+
+  /** A menu command often opens another window, which this window's own changes cannot show. */
+  private async withNewWindow(result: ActionResult, before: Set<number>): Promise<ActionResult> {
+    if (result.kind !== "sent" || result.delivery !== "delivered") return result;
+    const now = await this.windowIds();
+    if (now === null || ![...now].some((id) => !before.has(id))) return result;
+    return {
+      ...result,
+      effect: "changed",
+      opened: "a new window",
+      text: `${result.text}\nThe app opened a new window. Your tools still act on the earlier one.`,
+    };
   }
 
   /** Approval is tied to observed semantic contents, not just the control's label. */
   private async authorize(
-    action: Exclude<Action, { tool: "read" }>,
+    action: InputAction,
     input: ActInput,
     snapshot: WindowSnapshot,
     signal: AbortSignal,
@@ -238,11 +329,16 @@ export class HelperRunner implements ActionRunner {
   }
 
   private async interpret(
-    action: Exclude<Action, { tool: "read" }>,
+    action: InputAction,
     delivery: { input: ActInput; result: ActResult; waitedForUser: boolean; signal: AbortSignal },
   ): Promise<ActionResult> {
     const { input, result, waitedForUser, signal } = delivery;
-    const target = action.tool === "key" ? null : action.id;
+    const target =
+      action.tool === "key"
+        ? null
+        : action.tool === "menu"
+          ? `menu ${action.path.join(" > ")}`
+          : action.id;
     if (result.kind === "rejected") return this.rejected(result);
 
     const sent = { kind: "sent", target, opened: null, waitedForUser } as const;
@@ -260,18 +356,19 @@ export class HelperRunner implements ActionRunner {
     }
     this.latest = this.scopedSnapshot(result.after);
     const caret = movesCaret(input, before);
-    const { after, changes, textShown } = await observeOutcome({
+    const { after, changes, textShown, moved } = await observeOutcome({
       before,
       first: this.latest,
       typed: input.op === "type" && input.id !== null ? { id: input.id, text: input.text } : null,
-      pointer: input.op === "click_point",
+      scrolled: input.op === "scroll" ? input : null,
+      settling: settlingOf(input, before),
       caret,
       read: () => this.readAgain(),
       signal,
     });
     this.deps.trace?.({
       type: "input.observed",
-      data: { changes: changes.length, textShown, caret },
+      data: { changes: changes.length, textShown, caret, moved },
       content: { changes: renderChanges(changes) },
     });
     this.shown = after;
@@ -282,12 +379,22 @@ export class HelperRunner implements ActionRunner {
     }
     const quiet = caret && changes.length === 0;
     const selectsOnly = input.op === "click_point" && input.count === 1 && changes.length === 0;
+    if (moved !== null) {
+      const what = moved ? "The content moved." : "Nothing moved: it may be at its end already.";
+      const effect = moved || changes.length > 0 ? "changed" : "none";
+      const text = `${done} ${what} ${scrollText(changes, before, after)}`;
+      return { ...sent, text, delivery: "delivered", effect, opened: openedBy(changes) };
+    }
     const note = quiet
       ? " That is normal: the caret is not visible here. Carry on."
       : selectsOnly
         ? " Do not click it again: if you meant to open it, use double_click."
-        : "";
-    const text = `${done} ${changesText(changes, after)}${note}`;
+        : input.op === "menu" && changes.length === 0
+          ? " Some commands, such as Copy, never show anything."
+          : "";
+    const what =
+      input.op === "show" ? scrollText(changes, before, after) : changesText(changes, after);
+    const text = `${done} ${what}${note}`;
     const effect = changes.length > 0 ? "changed" : "none";
     return { ...sent, text, delivery: "delivered", effect, quiet, opened: openedBy(changes) };
   }
@@ -419,54 +526,43 @@ export class HelperRunner implements ActionRunner {
   }
 }
 
+const SETTLE_MS = [100, 150, 250];
+/** Chrome reports where a scroll ended about 0.5 s after its first movement (2026-12-23). */
+const WEB_SCROLL_SETTLE_MS = [500, 300];
+
+/** How to tell that this input's visible effect has finished; see `observeOutcome`. */
+function settlingOf(input: ActInput, before: WindowSnapshot): Settling | null {
+  const target = before.nodes.find((node) => node.id !== null && node.id === input.id);
+  if (input.op === "scroll") {
+    const web = target && (target.role === "web" || webAncestor(before, target) !== null);
+    return {
+      waitsMs: web ? WEB_SCROLL_SETTLE_MS : SETTLE_MS,
+      done: (earlier, later) => !contentMoved(earlier, later, input),
+    };
+  }
+  if (target?.role === "menuitem") {
+    return {
+      waitsMs: SETTLE_MS,
+      done: (_, later) => !later.nodes.some((node) => node.id === target.id),
+    };
+  }
+  return ["click_point", "right_click", "show"].includes(input.op)
+    ? { waitsMs: SETTLE_MS, done: () => true }
+    : null;
+}
+
 /** Clicking into a text field, or a navigation key in one; Return is not navigation. */
 function movesCaret(input: ActInput, before: WindowSnapshot): boolean {
   const target = before.nodes.find((node) => node.id === input.id);
   if (!target || !isTextEntry(target)) return false;
-  return input.op === "key" ? input.combo !== "return" : input.op !== "type";
+  if (input.op === "key") return input.combo !== "return";
+  return input.op === "press" || input.op === "click" || input.op === "click_point";
 }
 
 function nativeInput(input: ActInput, prefix: string): ActInput {
   if (input.id === null || prefix === "") return input;
   if (!input.id.startsWith(prefix)) throw new Error("The action has a different window reference.");
   return { ...input, id: input.id.slice(prefix.length) };
-}
-
-/** Labels only; typed text never reaches the activity display. */
-function dispatchActivity(
-  action: Exclude<Action, { tool: "read" }>,
-  node: SnapshotNode | null,
-): Activity {
-  const label = node ? describeControl(node).label : null;
-  if (action.tool === "type") return { kind: "typing", field: label };
-  if (action.tool === "key") return { kind: "key", key: action.combo.trim().toLowerCase() };
-  return { kind: "clicking", control: label };
-}
-
-function windowText(snapshot: WindowSnapshot): string {
-  return `The window now:\n${wrapScreen(renderSnapshot(snapshot))}`;
-}
-
-/** For the model: IDs only; screen text reaches it only inside screen boundaries. */
-function receipt(action: Exclude<Action, { tool: "read" }>): string {
-  if (action.tool === "click") return `clicked ${action.id}`;
-  if (action.tool === "double_click") return `double-clicked ${action.id}`;
-  if (action.tool === "type") {
-    return `typed ${JSON.stringify(action.text)}${action.id ? ` into ${action.id}` : ""}`;
-  }
-  return `pressed ${action.combo}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}`;
-}
-
-function changesText(changes: Change[], after: WindowSnapshot): string {
-  if (changes.length === 0) return "No change in the window.";
-  if (changes.length > MAX_DIFF_LINES || changes.length > after.nodes.length / 2) {
-    return `Most of the window changed. The window now:\n${wrapScreen(renderSnapshot(after))}`;
-  }
-  return `Changes:\n${wrapScreen(renderChanges(changes).join("\n"))}`;
-}
-
-function expectText(sig: Expect): string {
-  return `${sig.role} ${JSON.stringify(sig.name)}`;
 }
 
 function refused(text: string): ActionResult {

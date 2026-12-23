@@ -10,36 +10,34 @@ import {
   isTextEntry,
   webAncestor,
 } from "./context.js";
+import { assessMenu } from "./menu.js";
 import type { Assessment, LocalContext } from "./models.js";
+import {
+  DELETE,
+  GRANT,
+  PAYMENT,
+  RUNNABLE,
+  SECURITY,
+  SUBMIT,
+  TERMINAL_APP,
+  UPLOAD,
+} from "./words.js";
 
-const PAYMENT =
-  /\b(pay|payment|buy|purchase|checkout|place (?:the )?order|subscribe|donate|book now|transfer money)\b|付款|支付|购买|下单|订阅|转账/iu;
-const GRANT = /\b(authori[sz]e|grant access|allow access|give access)\b|授权|允许访问/iu;
 const CONSENT =
   /\b(consent|access request|app permissions|permission request|authorization|authorisation|app protection override|control your (?:mac|computer))\b/iu;
-const DELETE =
-  /\b(delete|remove|discard|erase|trash|destroy|unsubscribe|close account|cancel subscription)\b|删除|移除|清空|注销/iu;
-const SUBMIT =
-  /\b(send|submit|publish|post|save|update|create|apply|confirm|approve|reject)\b|发送|提交|发布|保存|确认/iu;
-const UPLOAD = /\b(upload|attach file|attach document)\b|上传/iu;
 const GENERIC =
   /^(?:continue|confirm|ok|okay|yes|next|proceed|allow|accept|agree|close|确定|继续|同意)[.!…\s]*$/iu;
 const MONEY = /[$€£¥₹]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:USD|EUR|GBP|INR|dollars|euros)\b/iu;
 const SECRET =
   /\b(password|passphrase|passcode|one[- ]time (?:code|password)|verification code|security code|authentication code|recovery code|backup code|card number|credit card|debit card|cvv|cvc|otp|pin|2fa code)\b|密码|验证码/iu;
-const SECURITY =
-  /\b(?:enable|disable|change|reset|remove|turn (?:on|off))\b.{0,40}\b(?:security|protection|firewall|permissions?|password|two[- ]factor)\b/iu;
 const SECURITY_FLOW =
   /\b(firewall|system protections?|app protection|two[- ]factor authentication|security settings)\b/iu;
-const TERMINAL_APP = /^(?:Terminal|iTerm2?|Ghostty|Warp|Alacritty|kitty|WezTerm|Hyper)$/iu;
 const TERMINAL_PANE = /\b(terminal|shell|command prompt|powershell)\b/iu;
 /** Browser address bars and search boxes, by the field's own label only. */
 const ADDRESS_BAR =
   /\b(?:address and search bar|address bar|location bar|url bar|smart search field|enter (?:an? )?(?:web )?address|search)\b/iu;
 /** Chrome reads this keyboard hint out with every address suggestion; clicking opens it. */
 const SUGGESTION_HINT = /,?\s*press tab then enter to remove suggestion\.?/iu;
-/** Files that run something when opened. */
-const RUNNABLE = /\.(?:app|command|sh|tool|terminal|scpt|applescript|workflow|pkg|mpkg|dmg|jar)$/iu;
 const SUBMISSION = ["enter", "return"];
 
 /** Labels whose text must not be repeated on screen, whatever the field's role. */
@@ -48,6 +46,7 @@ export function isSecretLabel(name: string): boolean {
 }
 
 export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): Assessment {
+  if (input.op === "menu") return assessMenu(input.path, snapshot, app);
   const target = input.id
     ? snapshot.nodes.find((node) => node.id === input.id && !node.dup)
     : undefined;
@@ -63,6 +62,12 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
       kind: "user-step",
       reason: "Typing into a password, code, or payment field is your step.",
     };
+  }
+  if (input.op === "scroll" || input.op === "show") {
+    return { kind: "routine", reason: "Scroll without changing anything." };
+  }
+  if (input.op === "key" && input.combo === "escape" && target.role === "menu") {
+    return { kind: "routine", reason: "Close an open menu." };
   }
   const terminal =
     TERMINAL_APP.test(app) ||
@@ -87,6 +92,9 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
       kind: "always-ask",
       reason: "This input goes to a terminal or shell.",
     };
+  }
+  if (input.op === "right_click") {
+    return { kind: "routine", reason: "Open a context menu; choosing from it is assessed next." };
   }
   if (input.op === "type") {
     if (editorSurface) return unclear("This editing area doesn’t show its text to Kestrel.");
