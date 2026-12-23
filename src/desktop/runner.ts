@@ -8,6 +8,7 @@ import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { AskUser } from "../runner/models.js";
 import { pause } from "../runner/pause.js";
 import { HelperRunner } from "../runner/runner.js";
+import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
@@ -26,6 +27,7 @@ type Options = {
   ask: AskUser;
   mode: PermissionMode;
   onProgress?: (progress: DesktopProgress) => void;
+  trace?: TraceSink;
 };
 
 type Selection = {
@@ -88,6 +90,10 @@ export class DesktopRunner implements ActionRunner {
       if (INPUT_TOOLS.has(call.name) && !active.raised) {
         active.raised = true;
         const raised = await raiseWindow(active.target, signal);
+        this.options.trace?.({
+          type: "window.raise",
+          data: { pid: active.target.pid, window: active.target.window, raised },
+        });
         if (!raised) {
           console.warn("the target window could not be brought to the front");
         }
@@ -153,6 +159,7 @@ export class DesktopRunner implements ActionRunner {
       permissions: this.permissions,
       typed: this.typed,
       referencePrefix: `w${String(this.generation)}_`,
+      ...(this.options.trace ? { trace: this.options.trace } : {}),
       onProgress: (progress) => {
         this.progress(progress.stage, progress.activity);
       },
@@ -165,6 +172,11 @@ export class DesktopRunner implements ActionRunner {
       );
     }
     this.active = { target, runner, generation: this.generation, raised: false };
+    this.options.trace?.({
+      type: "window.selected",
+      data: { pid: target.pid, window: target.window, generation: this.generation },
+      content: { app: target.app, title: target.title },
+    });
     return {
       kind: "observed",
       scope: windowScope(target),

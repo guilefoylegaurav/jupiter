@@ -21,6 +21,8 @@ import { startOverlay } from "./overlay/window.js";
 import { parsePermissionMode } from "./policy/decide.js";
 import { HelperRunner, type Target } from "./runner/runner.js";
 import { printEnd, printEvent, printResultText, terminalAsker } from "./terminal.js";
+import { errorText, traceModel, traceRunner } from "./trace/instrument.js";
+import { RunTrace } from "./trace/record.js";
 
 const DEFAULT_APP = "Calculator";
 const ENV_FILE = ".env";
@@ -78,9 +80,11 @@ async function runAgent(
   apiKey: string,
 ): Promise<void> {
   const stop = new AbortController();
+  let trace: RunTrace | null = null;
   const onInterrupt = (): void => {
     if (stop.signal.aborted) app.exit(130);
     console.log("\n  ⏹ Stop requested");
+    trace?.record({ type: "run.stop" });
     stop.abort();
   };
   process.on("SIGINT", onInterrupt);
@@ -90,21 +94,41 @@ async function runAgent(
   const showResults = process.env.KESTREL_SHOW_RESULTS === "1";
   console.log(`task: ${task}\napp: ${target.app} · model: ${model}`);
   const started = performance.now();
-  const end = await runTask(task, {
-    model: geminiClient({ apiKey, model }),
-    runner: new HelperRunner({
+  const mode = parsePermissionMode(process.env.KESTREL_APPROVAL_MODE);
+  try {
+    trace = await RunTrace.open({ model, mode, request: task });
+    const record = trace?.record;
+    const runner = new HelperRunner({
       helper,
       target,
       ask: terminalAsker(onInterrupt),
-      mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
-    }),
-    signal: stop.signal,
-    onEvent: (event) => {
-      printEvent(event);
-      if (showResults) printResultText(event);
-    },
-  });
-  printEnd(end, performance.now() - started);
+      mode,
+      ...(record ? { trace: record } : {}),
+    });
+    const end = await runTask(task, {
+      model: traceModel(geminiClient({ apiKey, model }), record),
+      runner: traceRunner(runner, record),
+      ...(record ? { trace: record } : {}),
+      signal: stop.signal,
+      onEvent: (event) => {
+        trace?.loop(event);
+        printEvent(event);
+        if (showResults) printResultText(event);
+      },
+    });
+    trace?.end(end);
+    printEnd(end, performance.now() - started);
+  } catch (error) {
+    trace?.record({
+      type: "run.error",
+      data: { stopped: stop.signal.aborted },
+      content: errorText(error),
+    });
+    throw error;
+  } finally {
+    process.off("SIGINT", onInterrupt);
+    await trace?.close();
+  }
 }
 
 /** Exactly one running process with this exact name, or an error. */

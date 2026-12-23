@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "start": "npm run build && electron .",
-    "ui": "npm run build && electron . --ui"
+    "ui": "npm run build && electron . --ui",
+    "trace": "node dist/trace/view.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

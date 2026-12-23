@@ -24,6 +24,8 @@ import { assess } from "../policy/assess.js";
 import { isTextEntry } from "../policy/context.js";
 import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
+import { traceAsker } from "../trace/instrument.js";
+import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
 import { parseAction, type Action } from "./action.js";
 import { bindApproval, changedParts, type BoundPart } from "./approval-binding.js";
@@ -60,6 +62,7 @@ export type RunnerDeps = {
   referencePrefix?: string;
   /** Real execution boundaries, never inferred from animation or model prose. */
   onProgress?: (progress: { stage: "reading" | "dispatch"; activity: Activity }) => void;
+  trace?: TraceSink;
 };
 
 export class HelperRunner implements ActionRunner {
@@ -106,6 +109,16 @@ export class HelperRunner implements ActionRunner {
     signal.throwIfAborted();
     const prepared = prepareInput(action, { planned, latest, current });
     if (!prepared.ok) {
+      this.deps.trace?.({
+        type: "input.refused",
+        data: {
+          stage: "prepare",
+          focusedRoles: current.nodes
+            .filter((item) => !item.dup && item.states.includes("focused"))
+            .map((item) => item.role),
+        },
+        content: prepared.message,
+      });
       return refused(
         `refused: ${prepared.message} Nothing was sent. ${this.newSinceShown(current)}`,
       );
@@ -116,12 +129,35 @@ export class HelperRunner implements ActionRunner {
     const node = current.nodes.find((item) => item.id === input.id) ?? null;
     this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
+    const dispatchStarted = performance.now();
+    this.deps.trace?.({
+      type: "input.dispatch",
+      data: {
+        op: input.op,
+        id: input.id,
+        pid: this.deps.target.pid,
+        window: this.deps.target.window,
+      },
+    });
     const result = await this.deps.helper.act({
       pid: this.deps.target.pid,
       window: this.deps.target.window,
       session: planned.session,
       nonce: randomUUID(),
       input: nativeInput(input, this.deps.referencePrefix ?? ""),
+    });
+    this.deps.trace?.({
+      type: "input.receipt",
+      data: {
+        ms: Math.round(performance.now() - dispatchStarted),
+        kind: result.kind,
+        ...(result.kind === "rejected" ? { reason: result.reason } : {}),
+        ...(result.kind === "sent"
+          ? { performed: result.performed, afterRead: result.after !== null }
+          : {}),
+      },
+      content:
+        result.kind === "rejected" ? { reason: result.reason, message: result.message } : undefined,
     });
     if (input.op === "type" && result.kind !== "rejected") this.typed.push(input.text);
     return this.interpret(action, { input, result, waitedForUser: permission.value, signal });
@@ -139,6 +175,18 @@ export class HelperRunner implements ActionRunner {
     const decision = decide(assessment, {
       mode: this.deps.mode ?? "ask",
       allowChangesForRun: this.permissions.allowChanges.has(this.permissionKey),
+    });
+    this.deps.trace?.({
+      type: "permission.assessed",
+      data: {
+        assessment: assessment.kind,
+        decision: decision.kind,
+        mode: this.deps.mode ?? "ask",
+        runAllowance: this.permissions.allowChanges.has(this.permissionKey),
+        ...(assessment.kind === "change" ? { effect: assessment.effect } : {}),
+        id: input.id,
+      },
+      content: { reason: assessment.reason },
     });
     if (decision.kind === "handover") {
       return {
@@ -158,7 +206,7 @@ export class HelperRunner implements ActionRunner {
       typed: this.typed,
     });
     const binding = bindApproval(snapshot, input);
-    const answer = await this.deps.ask(request, signal);
+    const answer = await traceAsker(this.deps.ask, this.deps.trace)(request, signal);
     signal.throwIfAborted();
     if (answer !== "yes" && answer !== "app")
       return { ok: false, message: "The user said no. Nothing was sent." };
@@ -172,6 +220,11 @@ export class HelperRunner implements ActionRunner {
     signal.throwIfAborted();
     const changed = changedParts(binding, current);
     if (changed.length > 0) {
+      this.deps.trace?.({
+        type: "input.refused",
+        data: { stage: "approval_revalidation", changed: changed.map(({ part }) => part) },
+        content: changed,
+      });
       const what = changed.map(({ part }) => PART_WORDS[part]).join(", ");
       return {
         ok: false,
@@ -215,6 +268,11 @@ export class HelperRunner implements ActionRunner {
       caret,
       read: () => this.readAgain(),
       signal,
+    });
+    this.deps.trace?.({
+      type: "input.observed",
+      data: { changes: changes.length, textShown, caret },
+      content: { changes: renderChanges(changes) },
     });
     this.shown = after;
     const done = `${receipt(action)} (${result.performed}).`;
@@ -288,24 +346,43 @@ export class HelperRunner implements ActionRunner {
 
   private async readWindow(): Promise<WindowSnapshot> {
     this.deps.onProgress?.({ stage: "reading", activity: { kind: "reading" } });
-    return this.captureRead();
+    return this.captureRead("fresh");
   }
 
   /** A further look at an input already delivered: a failed read must not hide that it was sent. */
   private async readAgain(): Promise<WindowSnapshot | null> {
     try {
-      return await this.captureRead();
+      return await this.captureRead("settle");
     } catch (error) {
       if (!(error instanceof HelperError)) throw error;
       return null;
     }
   }
 
-  private async captureRead(): Promise<WindowSnapshot> {
+  private async captureRead(purpose: "fresh" | "settle"): Promise<WindowSnapshot> {
     const { pid, window } = this.deps.target;
-    const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
-    this.latest = snapshot;
-    return snapshot;
+    const started = performance.now();
+    this.deps.trace?.({ type: "read.start", data: { purpose, pid, window } });
+    try {
+      const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
+      this.latest = snapshot;
+      this.deps.trace?.({
+        type: "read.end",
+        data: {
+          purpose,
+          ms: Math.round(performance.now() - started),
+          nodes: snapshot.nodes.length,
+        },
+        content: { screen: renderSnapshot(snapshot) },
+      });
+      return snapshot;
+    } catch (error) {
+      this.deps.trace?.({
+        type: "read.error",
+        data: { purpose, ms: Math.round(performance.now() - started) },
+      });
+      throw error;
+    }
   }
 
   private scopedSnapshot(snapshot: WindowSnapshot): WindowSnapshot {

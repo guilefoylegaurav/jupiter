@@ -6,6 +6,7 @@
 
 import type { ModelMessage } from "ai";
 
+import type { TraceSink } from "../trace/models.js";
 import { newGuards, recordGuards, type Guards } from "./guards.js";
 import { noteMessage, replyMessages, userMessage } from "./messages.js";
 import type {
@@ -39,6 +40,7 @@ export type LoopDeps = {
   /** Stop: once aborted, nothing more is sent. */
   signal: AbortSignal;
   onEvent: (event: LoopEvent) => void;
+  trace?: TraceSink;
 };
 
 /** Task-wide state. Only this module changes it. */
@@ -96,6 +98,7 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     if (reply.interrupted !== null && reply.calls.length === 0) {
       // Nothing ran, so the same request is tried once more; the partial text is dropped.
       task.turns--;
+      deps.trace?.({ type: "loop.retry", data: { allowed: !retried } });
       if (retried) return { status: "failed", reason: reply.interrupted, turns: task.turns };
       retried = true;
       continue;
@@ -108,7 +111,7 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     if (reply.interrupted !== null) task.messages.push(noteMessage(INTERRUPTED));
     if (task.guards.stop !== null) return salvage(task, deps, task.guards.stop);
     if (reply.calls.length === 0) {
-      const end = plainEnding(task, reply.text);
+      const end = plainEnding(task, reply.text, deps.trace);
       if (end) return end;
     }
   }
@@ -116,9 +119,10 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
 }
 
 /** A reply with no tool call: an answer if nothing was sent, otherwise a nudge, then partial. */
-function plainEnding(task: Task, text: string): TaskEnd | null {
+function plainEnding(task: Task, text: string, trace: TraceSink | undefined): TaskEnd | null {
   if (text.trim() === "") {
     task.messages.push(noteMessage(EMPTY_REPLY));
+    trace?.({ type: "reply.boundary", data: { turn: task.turns, reason: "empty_reply" } });
     return null;
   }
   if (!task.sentAny)
@@ -128,6 +132,7 @@ function plainEnding(task: Task, text: string): TaskEnd | null {
     return { status: "done", outcome: "partial", summary: text, turns: task.turns };
   }
   task.messages.push(noteMessage(PLAIN_AFTER_INPUT));
+  trace?.({ type: "reply.boundary", data: { turn: task.turns, reason: "plain_after_input" } });
   return null;
 }
 
@@ -171,6 +176,20 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         const judged = judgeDone(call, task, sentThisReply);
         reply.calls.push({ call, result: judged.text });
         reply.end = judged.end;
+        deps.trace?.({
+          type: "done.result",
+          data: {
+            callId: call.id,
+            endedRun: judged.end !== null,
+            ...(judged.end?.status === "done" ? { outcome: judged.end.outcome } : {}),
+          },
+          content: { result: judged.text },
+        });
+        if (judged.end === null)
+          deps.trace?.({
+            type: "reply.boundary",
+            data: { turn: task.turns, callId: call.id, reason: "done_refused" },
+          });
         break; // done ends the reply, accepted or not
       }
       if (deps.signal.aborted) {
@@ -190,7 +209,19 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       });
       deps.onEvent({ type: "action", call, result });
 
-      if (endsReply(result) || task.guards.stop !== null) break;
+      const reason = replyBoundary(result);
+      if (reason !== null || task.guards.stop !== null) {
+        deps.trace?.({
+          type: "reply.boundary",
+          data: {
+            turn: task.turns,
+            callId: call.id,
+            reason: task.guards.stop !== null ? "guard" : reason,
+          },
+          content: { guard: task.guards.stop, nudge },
+        });
+        break;
+      }
     }
   } finally {
     cutReply.abort();
@@ -200,14 +231,13 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
 }
 
 /** The rest of the reply was planned before this result was known. */
-function endsReply(result: ActionResult): boolean {
-  if (result.kind !== "sent") return true; // refused, or new information
-  return (
-    result.delivery === "uncertain" ||
-    (result.effect !== "changed" && result.quiet !== true) ||
-    result.opened !== null ||
-    result.waitedForUser
-  );
+function replyBoundary(result: ActionResult): string | null {
+  if (result.kind !== "sent") return result.kind;
+  if (result.delivery === "uncertain") return "uncertain_delivery";
+  if (result.effect !== "changed" && result.quiet !== true) return "unconfirmed_effect";
+  if (result.opened !== null) return "opened";
+  if (result.waitedForUser) return "approval_wait";
+  return null;
 }
 
 /** Updates unseen results and guards; returns a note for the model, if any. */
@@ -262,6 +292,7 @@ function judgeDone(
 async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<TaskEnd> {
   const failed: TaskEnd = { status: "failed", reason, turns: task.turns };
   if (deps.signal.aborted) return stopped(task);
+  deps.trace?.({ type: "loop.salvage", data: { turn: task.turns }, content: { reason } });
   task.messages.push(
     noteMessage(
       `the run is stopping: ${reason} Only done is available: call done with "partial" or "failed" and say what was and was not done.`,

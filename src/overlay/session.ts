@@ -8,6 +8,9 @@ import { HelperProcess } from "../helper/process.js";
 import { geminiClient } from "../model/gemini.js";
 import type { PermissionMode } from "../policy/models.js";
 import type { Approval, AskUser } from "../runner/models.js";
+import { errorText, traceModel, traceRunner } from "../trace/instrument.js";
+import type { TraceEvent } from "../trace/models.js";
+import { RunTrace } from "../trace/record.js";
 import type { Activity, UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
 import { currentWindow } from "./current-window.js";
 
@@ -26,6 +29,7 @@ type ActiveRun = {
   sent: boolean;
   uncertain: boolean;
   dispatching: boolean;
+  trace: RunTrace | null;
 };
 
 type PendingApproval = {
@@ -123,6 +127,7 @@ export class OverlaySession {
   stop(): void {
     const run = this.run;
     if (!run) return;
+    run.trace?.record({ type: "run.stop" });
     run.stop.abort();
     this.update({
       view: {
@@ -238,6 +243,9 @@ export class OverlaySession {
         focus: this.focusHint,
         mode: this.options.mode,
         ask: (request, signal) => this.ask(run)(request, signal),
+        ...(process.env.KESTREL_TRACE === "1"
+          ? { trace: (event: TraceEvent) => run.trace?.record(event) }
+          : {}),
         onProgress: (progress) => {
           // Opening an app is an external side effect, like input: interruption makes it uncertain.
           if (progress.stage === "dispatch" || progress.stage === "opening") run.dispatching = true;
@@ -248,6 +256,7 @@ export class OverlaySession {
       sent: false,
       uncertain: false,
       dispatching: false,
+      trace: null,
     };
     this.focusHint = null;
     this.run = run;
@@ -258,10 +267,21 @@ export class OverlaySession {
 
   private async execute(run: ActiveRun, text: string): Promise<void> {
     try {
+      run.trace = await RunTrace.open({
+        model: this.options.model,
+        mode: this.options.mode,
+        request: text,
+        runId: run.id,
+      });
       run.stop.signal.throwIfAborted();
+      const trace = run.trace?.record;
       const end = await runTask(text, {
-        model: geminiClient({ apiKey: this.options.apiKey, model: this.options.model }),
-        runner: run.runner,
+        model: traceModel(
+          geminiClient({ apiKey: this.options.apiKey, model: this.options.model }),
+          trace,
+        ),
+        runner: traceRunner(run.runner, trace),
+        ...(trace ? { trace } : {}),
         signal: run.stop.signal,
         onEvent: (event) => {
           this.event(run, event);
@@ -269,8 +289,14 @@ export class OverlaySession {
       });
       // Stop can abort the app opener mid-request; the loop then ends as stopped, not thrown.
       if (end.status === "stopped") run.uncertain ||= run.dispatching;
+      run.trace?.end(end);
       this.update({ view: resultView(run, end) });
     } catch (error) {
+      run.trace?.record({
+        type: "run.error",
+        data: { stopped: run.stop.signal.aborted, dispatching: run.dispatching },
+        content: errorText(error),
+      });
       run.uncertain ||= run.dispatching;
       const message = run.stop.signal.aborted
         ? stoppedMessage(run)
@@ -284,6 +310,7 @@ export class OverlaySession {
         },
       });
     } finally {
+      await run.trace?.close();
       this.run = null;
       this.work = null;
     }
@@ -297,6 +324,7 @@ export class OverlaySession {
   }
 
   private event(run: ActiveRun, event: LoopEvent): void {
+    run.trace?.loop(event);
     if (event.type === "planning") this.progress(run, { kind: "thinking" });
     if (event.type === "usage") this.update({ inputTokens: event.usage.inputTokens });
     if (event.type === "action") {
