@@ -8,14 +8,16 @@ export type Send = (command: UiCommand) => Promise<void>;
 
 export function Composer({
   state,
+  initialDraft,
   error,
   send,
 }: {
   state: UiState;
+  initialDraft: string;
   error: string | null;
   send: Send;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
   const submitting = useRef(false);
   const issue =
     error ??
@@ -58,15 +60,17 @@ export function Composer({
               Request macOS access
             </button>
           )}
-          <button
-            type="button"
-            className="secondary-button request-access"
-            disabled={state.preparingContext}
-            onClick={() => void send({ type: "retry-access" })}
-          >
-            <ArrowClockwiseIcon size={14} />
-            Retry desktop access
-          </button>
+          {state.issue.kind !== "notice" && (
+            <button
+              type="button"
+              className="secondary-button request-access"
+              disabled={state.preparingContext}
+              onClick={() => void send({ type: "retry-access" })}
+            >
+              <ArrowClockwiseIcon size={14} />
+              Retry desktop access
+            </button>
+          )}
         </div>
       )}
       <CommandField

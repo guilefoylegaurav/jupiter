@@ -5,5 +5,6 @@ export const UI_CHANNELS = {
   layout: "kestrel:layout",
   drag: "kestrel:drag",
   corner: "kestrel:corner",
+  audio: "kestrel:audio",
   hitTest: "kestrel:hit-test",
 } as const;

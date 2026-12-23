@@ -16,6 +16,9 @@ const bridge: KestrelBridge = {
   },
   layout: (request) => ipcRenderer.invoke(UI_CHANNELS.layout, request) as Promise<void>,
   drag: (request) => ipcRenderer.invoke(UI_CHANNELS.drag, request) as Promise<void>,
+  audio: (chunk) => {
+    ipcRenderer.send(UI_CHANNELS.audio, chunk);
+  },
   onCorner(listener) {
     const handler = (_event: IpcRendererEvent, corner: Corner): void => {
       listener(corner);

@@ -1,5 +1,9 @@
 node_modules/
 dist/
+
+# Downloaded by npm run setup:voice.
+voice-models/
+
 .DS_Store
 
 # Steering documents stay local (user policy).

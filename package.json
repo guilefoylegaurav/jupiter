@@ -14,7 +14,8 @@
     "format:check": "prettier --check .",
     "start": "npm run build && electron .",
     "ui": "npm run build && electron . --ui",
-    "trace": "node dist/trace/view.js"
+    "trace": "node dist/trace/view.js",
+    "setup:voice": "tsc -p . && node dist/voice/setup.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -36,6 +37,7 @@
     "ai": "^7.1.15",
     "motion": "^15.0.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "sherpa-onnx-node": "^2.0.4"
   }
 }

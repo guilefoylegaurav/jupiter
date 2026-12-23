@@ -1,3 +1,4 @@
+import { CHUNK_SAMPLES } from "../voice/models.js";
 import {
   SURFACE_SIZES,
   type Answer,
@@ -31,7 +32,11 @@ export function parseCommand(value: unknown): UiCommand {
     case "new-run":
     case "quit":
     case "request-access":
+    case "microphone-failed":
       return { type: input.type };
+    case "microphone":
+      if (typeof input.on !== "boolean") throw new Error("Invalid microphone request.");
+      return { type: input.type, on: input.on };
     case "submit":
       return { type: input.type, text: string(input.text, MAX_COMMAND_LENGTH).trim() };
     case "stop":
@@ -72,6 +77,15 @@ function answer(value: unknown): Answer {
   if (input.kind === "skipped") return { kind: "skipped" };
   if (input.kind !== "answered") throw new Error("Invalid answer.");
   return { kind: "answered", text: string(input.text, MAX_COMMAND_LENGTH).trim() };
+}
+
+/** Null for anything but one whole chunk of real numbers. */
+export function parseAudio(value: unknown): Float32Array | null {
+  const valid =
+    value instanceof Float32Array &&
+    value.length === CHUNK_SAMPLES &&
+    value.every((sample) => Number.isFinite(sample));
+  return valid ? value : null;
 }
 
 export function parseLayout(value: unknown): LayoutRequest {

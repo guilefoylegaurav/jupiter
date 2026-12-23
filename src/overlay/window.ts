@@ -7,6 +7,7 @@ import {
   Menu,
   screen,
   systemPreferences,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from "electron";
 
@@ -14,7 +15,7 @@ import { DEFAULT_GEMINI_MODEL } from "../model/gemini.js";
 import { parsePermissionMode } from "../policy/decide.js";
 import { UI_CHANNELS } from "../ui/channels.js";
 import type { CommandReply } from "../ui/models.js";
-import { parseCommand, parseDrag, parseLayout } from "../ui/parse.js";
+import { parseAudio, parseCommand, parseDrag, parseLayout } from "../ui/parse.js";
 import { OverlayPlacement } from "./placement.js";
 import { OverlaySession } from "./session.js";
 
@@ -64,17 +65,20 @@ export async function startOverlay(): Promise<void> {
     apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "",
     model: process.env.KESTREL_MODEL ?? DEFAULT_GEMINI_MODEL,
     mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
+    allowMicrophone: () => systemPreferences.askForMediaAccess("microphone"),
     onChange: (state) => {
       if (!window.isDestroyed()) {
         const { view } = state;
         if ((view.kind === "paused" && view.ready) || view.kind === "question")
           takeKeyboard(window);
         else if (view.kind !== "input") releaseKeyboard(window);
+        // A box opened by a spoken request accepts a click but does not take the keyboard.
+        else if (!state.preparingContext) window.setFocusable(true);
         window.webContents.send(UI_CHANNELS.state, state);
       }
     },
   });
-  protectRenderer(window);
+  protectRenderer(window, rendererURL, () => session.snapshot.microphone === "on");
   registerBridge(window, session, placement, rendererURL);
   registerLifecycle(window, session, placement);
   await window.loadFile(rendererPath);
@@ -99,7 +103,12 @@ function releaseKeyboard(window: BrowserWindow): void {
   window.setFocusable(false);
 }
 
-function protectRenderer(window: BrowserWindow): void {
+/** The page may open the microphone, and nothing else, only while the user has it turned on. */
+function protectRenderer(
+  window: BrowserWindow,
+  rendererURL: string,
+  microphoneOn: () => boolean,
+): void {
   const contents = window.webContents;
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-navigate", (event) => {
@@ -108,10 +117,27 @@ function protectRenderer(window: BrowserWindow): void {
   contents.on("will-redirect", (event) => {
     event.preventDefault();
   });
-  contents.session.setPermissionRequestHandler((_contents, _permission, callback) => {
-    callback(false);
+  contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
+    const types = "mediaTypes" in details ? details.mediaTypes : undefined;
+    callback(
+      microphoneOn() &&
+        permission === "media" &&
+        types?.length === 1 &&
+        types[0] === "audio" &&
+        sender === contents &&
+        details.isMainFrame &&
+        details.requestingUrl === rendererURL,
+    );
   });
-  contents.session.setPermissionCheckHandler(() => false);
+  contents.session.setPermissionCheckHandler(
+    (sender, permission, _origin, details) =>
+      microphoneOn() &&
+      permission === "media" &&
+      details.mediaType === "audio" &&
+      sender === contents &&
+      details.isMainFrame &&
+      details.requestingUrl === rendererURL,
+  );
   contents.session.on("will-download", (event) => {
     event.preventDefault();
   });
@@ -128,14 +154,12 @@ function registerBridge(
   placement: OverlayPlacement,
   rendererURL: string,
 ): void {
+  const isTrusted = (event: IpcMainInvokeEvent | IpcMainEvent): boolean =>
+    event.sender === window.webContents &&
+    event.senderFrame === window.webContents.mainFrame &&
+    event.senderFrame.url === rendererURL;
   const trusted = (event: IpcMainInvokeEvent): void => {
-    if (
-      event.sender !== window.webContents ||
-      event.senderFrame !== window.webContents.mainFrame ||
-      event.senderFrame.url !== rendererURL
-    ) {
-      throw new Error("Untrusted UI request.");
-    }
+    if (!isTrusted(event)) throw new Error("Untrusted UI request.");
   };
   ipcMain.handle(UI_CHANNELS.getState, (event) => {
     trusted(event);
@@ -192,6 +216,10 @@ function registerBridge(
       return { ok: false, message: error instanceof Error ? error.message : "The request failed." };
     }
   });
+  ipcMain.on(UI_CHANNELS.audio, (event, input: unknown) => {
+    const chunk = isTrusted(event) ? parseAudio(input) : null;
+    if (chunk) session.audio(chunk);
+  });
   ipcMain.handle(UI_CHANNELS.hitTest, (event, interactive: unknown) => {
     trusted(event);
     if (typeof interactive !== "boolean") throw new Error("Invalid hit-test request.");
@@ -241,6 +269,7 @@ function registerLifecycle(
   window.on("closed", () => {
     overlay = null;
     for (const channel of Object.values(UI_CHANNELS)) ipcMain.removeHandler(channel);
+    ipcMain.removeAllListeners(UI_CHANNELS.audio);
     screen.off("display-removed", clamp);
     screen.off("display-metrics-changed", clamp);
   });

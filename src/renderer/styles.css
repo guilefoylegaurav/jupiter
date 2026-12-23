@@ -226,6 +226,61 @@ h1 {
   right: auto;
   left: 74px;
 }
+.listening-status {
+  right: 110px;
+  width: 236px;
+  max-width: none;
+}
+.at-left .listening-status {
+  right: auto;
+  left: 110px;
+}
+.listening-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 48px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+}
+.wave span {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+}
+.microphone {
+  color: var(--secondary);
+}
+.microphone.is-on {
+  color: var(--accent);
+}
+.orb-badge {
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.at-left .orb-badge {
+  right: auto;
+  left: -10px;
+}
+.orb-badge:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
 .orb-pause {
   right: 110px;
 }
@@ -277,8 +332,11 @@ h1 {
   color: var(--secondary);
   margin-left: auto;
 }
-.panel-header > .icon-button {
+.panel-header > .icon-button:not(.microphone) {
   margin-left: auto;
+}
+.panel-header > .microphone {
+  margin-left: -6px;
 }
 .icon-button {
   border: 0;

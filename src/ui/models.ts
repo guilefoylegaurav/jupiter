@@ -46,7 +46,10 @@ type RunView = { runId: string };
 
 export type UiView =
   | { kind: "rest" }
-  | { kind: "input" }
+  /** `draft` is only the starting text, for a spoken request that could not be sent. */
+  | { kind: "input"; draft: string }
+  /** `ended` once the user has paused and the request is on its way. */
+  | { kind: "listening"; transcript: string; ended: boolean }
   | (RunView & {
       kind: "acting";
       target: UiTarget | null;
@@ -72,7 +75,12 @@ export type UiState = {
   view: UiView;
   preparingContext: boolean;
   desktopReady: boolean;
-  issue: { kind: "permission" | "error"; message: string } | null;
+  /** A "notice" is not about desktop setup, so retrying setup does not help. */
+  issue: { kind: "permission" | "error" | "notice"; message: string } | null;
+  /** "on" is the renderer's instruction to capture; leaving it stops the microphone. */
+  microphone: "off" | "starting" | "on";
+  /** Why voice did not work; typed commands are unaffected. */
+  voiceIssue: string | null;
   modelConfigured: boolean;
   /** Latest reported input count, not a sum or a percentage. */
   inputTokens: number | null;
@@ -83,6 +91,9 @@ export type UiCommand =
   /** Internal renderer-failure shutdown; no user-facing Quit control. */
   | { type: "quit" }
   | { type: "request-access" }
+  | { type: "microphone"; on: boolean }
+  /** The renderer could not open the microphone, or lost it. */
+  | { type: "microphone-failed" }
   | { type: "submit"; text: string }
   | { type: "stop" | "pause"; runId: string }
   /** Null carries on with the same task. */
@@ -112,6 +123,8 @@ export type KestrelBridge = {
   subscribe(listener: (state: UiState) => void): () => void;
   layout(request: LayoutRequest): Promise<void>;
   drag(request: DragRequest): Promise<void>;
+  /** One chunk of microphone audio, at the rate and size in voice/models.ts. */
+  audio(chunk: Float32Array): void;
   onCorner(listener: (corner: Corner) => void): () => void;
   setInteractive(interactive: boolean): Promise<void>;
 };

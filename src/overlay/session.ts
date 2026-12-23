@@ -14,13 +14,20 @@ import { errorText, traceModel, traceRunner } from "../trace/instrument.js";
 import type { TraceEvent } from "../trace/models.js";
 import { RunTrace } from "../trace/record.js";
 import type { Activity, UiCommand, UiState, UiTarget, UiView } from "../ui/models.js";
+import type { SpokenRequest } from "../voice/models.js";
+import { VoiceInput } from "../voice/voice-input.js";
 import { currentWindow } from "./current-window.js";
+
+/** Long enough to read; it must not hide a run's status or stay beside the resting bubble. */
+const VOICE_ISSUE_MS = 15_000;
 
 type Options = {
   apiKey: string;
   model: string;
   mode: PermissionMode;
   onChange: (state: UiState) => void;
+  /** Asks macOS if needed. Called only after the user turns the microphone on. */
+  allowMicrophone: () => Promise<boolean>;
 };
 
 type ActiveRun = {
@@ -59,6 +66,10 @@ export class OverlaySession {
   private contextWork: Promise<void> | null = null;
   private contextStop: AbortController | null = null;
   private focusHint: UiTarget | null = null;
+  private voice: VoiceInput | null = null;
+  /** Desktop setup for the request being spoken; null once it is sent or dropped. */
+  private spokenSetup: Promise<void> | null = null;
+  private voiceIssueTimer: NodeJS.Timeout | undefined;
   private readonly shutdown = new AbortController();
 
   constructor(private readonly options: Options) {
@@ -68,6 +79,8 @@ export class OverlaySession {
       preparingContext: false,
       desktopReady: false,
       issue: null,
+      microphone: "off",
+      voiceIssue: null,
       modelConfigured: options.apiKey !== "",
       inputTokens: null,
     };
@@ -111,27 +124,30 @@ export class OverlaySession {
       pending.settle(command.answer);
       return;
     }
+    if (command.type === "microphone") {
+      if (command.on) await this.startMicrophone();
+      else this.stopMicrophone();
+      return;
+    }
+    if (command.type === "microphone-failed") {
+      this.stopMicrophone("The microphone isn’t available. Check it, then turn it on again.");
+      return;
+    }
     if (this.run) throw new Error("Stop the current run and wait for it to finish first.");
 
     switch (command.type) {
       case "open":
       case "new-run":
         if (this.state.view.kind === "input") throw new Error("Command input is already open.");
-        await this.openInput();
+        if (this.state.view.kind === "listening") throw new Error("Cancel listening first.");
+        await this.openInput({ kind: "input", draft: "" });
         return;
       case "collapse":
-        this.contextStop?.abort();
-        this.focusHint = null;
-        this.update({
-          view: { kind: "rest" },
-          issue: null,
-          preparingContext: false,
-          desktopReady: false,
-        });
+        this.toRest();
         return;
       case "retry-access":
         if (this.state.view.kind !== "input") throw new Error("Open command input first.");
-        await this.openInput();
+        await this.openInput(this.state.view);
         return;
       case "submit":
         this.submit(command.text);
@@ -184,6 +200,7 @@ export class OverlaySession {
 
   async close(): Promise<void> {
     this.shutdown.abort();
+    this.stopMicrophone();
     this.contextStop?.abort();
     this.stop();
     await this.work;
@@ -195,6 +212,12 @@ export class OverlaySession {
   private update(patch: Partial<Omit<UiState, "revision">>): void {
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
     this.options.onChange(this.state);
+    if (patch.voiceIssue === undefined) return;
+    clearTimeout(this.voiceIssueTimer);
+    if (patch.voiceIssue === null || this.shutdown.signal.aborted) return;
+    this.voiceIssueTimer = setTimeout(() => {
+      this.update({ voiceIssue: null });
+    }, VOICE_ISSUE_MS);
   }
 
   private async getHelper(): Promise<HelperProcess> {
@@ -210,16 +233,106 @@ export class OverlaySession {
     return helper;
   }
 
-  private async openInput(): Promise<void> {
+  private toRest(voiceIssue: string | null = null): void {
+    this.contextStop?.abort();
+    this.focusHint = null;
+    this.spokenSetup = null;
+    this.voice?.reset();
+    this.update({
+      view: { kind: "rest" },
+      issue: null,
+      voiceIssue,
+      preparingContext: false,
+      desktopReady: false,
+    });
+  }
+
+  private async startMicrophone(): Promise<void> {
+    if (this.state.microphone !== "off") return;
+    this.update({ microphone: "starting", voiceIssue: null });
+    let voice: VoiceInput | null = null;
+    try {
+      voice = await VoiceInput.open(this.options.apiKey, {
+        onWake: () => {
+          this.spokenSetup = this.openInput({ kind: "listening", transcript: "", ended: false });
+        },
+        onTranscript: (transcript) => {
+          const { view } = this.state;
+          if (view.kind === "listening") this.update({ view: { ...view, transcript } });
+        },
+        onRequest: (request) => void this.spoken(request),
+        onFailure: (message) => {
+          this.toRest(message);
+        },
+      });
+      if (!(await this.options.allowMicrophone())) {
+        throw new Error(
+          "macOS blocked the microphone. Allow it for Kestrel, or the app that started it, in Privacy & Security.",
+        );
+      }
+      this.shutdown.signal.throwIfAborted();
+      this.voice = voice;
+      this.update({ microphone: "on" });
+    } catch (error) {
+      voice?.close();
+      this.update({ microphone: "off", voiceIssue: describe(error) });
+    }
+  }
+
+  /** Muting also drops a request that is still being spoken or transcribed. */
+  private stopMicrophone(voiceIssue: string | null = null): void {
+    // Still starting: nothing is captured yet, and the control waits for macOS's answer.
+    if (!this.voice) return;
+    if (this.state.view.kind === "listening") this.toRest();
+    this.voice.close();
+    this.voice = null;
+    this.update({ microphone: "off", voiceIssue });
+  }
+
+  /** Audio counts only when a new run could start, or while a request is being spoken. */
+  audio(chunk: Float32Array): void {
+    if (!this.voice) return;
+    const { kind } = this.state.view;
+    const canWake = !this.run && !this.contextWork && (kind === "rest" || kind === "result");
+    if (kind === "listening" || canWake) this.voice.push(chunk);
+    else this.voice.reset();
+  }
+
+  /** The transcript can arrive before desktop setup ends; it then waits, visibly. */
+  private async spoken({ text, cutOff }: SpokenRequest): Promise<void> {
+    const setup = this.spokenSetup;
+    if (!setup || text === "") {
+      this.toRest();
+      return;
+    }
+    this.update({ view: { kind: "listening", transcript: text, ended: true } });
+    await setup;
+    // Cancelled or muted while waiting.
+    if (this.spokenSetup !== setup) return;
+    this.spokenSetup = null;
+    try {
+      if (cutOff) throw new Error("That was a long request. Check the text before sending it.");
+      this.submit(text);
+    } catch (error) {
+      this.update({
+        view: { kind: "input", draft: text },
+        issue: this.state.issue ?? { kind: "notice", message: describe(error) },
+      });
+    }
+  }
+
+  /** The view stays a text box or a listening bubble while the desktop is prepared. */
+  private async openInput(view: Extract<UiView, { kind: "input" | "listening" }>): Promise<void> {
     if (this.contextWork) throw new Error("Desktop setup is already in progress.");
     const stop = new AbortController();
     this.contextStop = stop;
     this.focusHint = null;
     this.update({
-      view: { kind: "input" },
+      view,
       preparingContext: true,
       desktopReady: false,
       issue: null,
+      voiceIssue: null,
       inputTokens: null,
     });
     this.contextWork = this.prepareContext(AbortSignal.any([stop.signal, this.shutdown.signal]));
@@ -268,7 +381,8 @@ export class OverlaySession {
   }
 
   private submit(text: string): void {
-    if (this.state.view.kind !== "input") throw new Error("Open a new run first.");
+    const { kind } = this.state.view;
+    if (kind !== "input" && kind !== "listening") throw new Error("Open a new run first.");
     if (this.state.preparingContext) throw new Error("Wait for desktop setup to finish.");
     if (!this.options.apiKey) {
       throw new Error("Set GOOGLE_GENERATIVE_AI_API_KEY in .env, then restart Kestrel.");
