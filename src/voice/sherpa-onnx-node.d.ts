@@ -4,11 +4,10 @@ declare module "sherpa-onnx-node" {
     acceptWaveform(wave: { sampleRate: number; samples: Float32Array }): void;
   };
 
-  export type KeywordSpotter = {
-    createStream(): Stream;
-    isReady(stream: Stream): boolean;
+  export type OfflineRecognizer = {
+    createStream(hotwords?: string): Stream;
     decode(stream: Stream): void;
-    getResult(stream: Stream): { keyword: string; timestamps: number[] };
+    getResult(stream: Stream): { text: string; tokens: string[]; timestamps: number[] };
   };
 
   export type Vad = {
@@ -20,7 +19,7 @@ declare module "sherpa-onnx-node" {
   };
 
   const sherpa: {
-    KeywordSpotter: new (config: object) => KeywordSpotter;
+    OfflineRecognizer: { createAsync(config: object): Promise<OfflineRecognizer> };
     Vad: new (config: object, bufferSeconds: number) => Vad;
   };
   export default sherpa;

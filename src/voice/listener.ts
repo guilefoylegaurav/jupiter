@@ -1,44 +1,37 @@
 /** Decides, on this Mac, which audio is a request. Nothing here saves or sends sound. */
-import type { KeywordSpotter, Stream, Vad } from "sherpa-onnx-node";
+import type { Vad } from "sherpa-onnx-node";
 
 import { modelPath } from "./model-files.js";
 import { CHUNK_SAMPLES, SAMPLE_RATE, type EndReason, type Trigger } from "./models.js";
+import { WakeWord } from "./wake-word.js";
 
 const SPEECH_START_MS = 200;
 const REQUEST_PAUSE_MS = 1_500;
 const NO_SPEECH_MS = 6_000;
 const LONGEST_REQUEST_MS = 60_000;
 
-/** The spotter works in 40 ms frames, eight per decode. */
-const FRAME_SAMPLES = 640;
-const FRAMES_PER_DECODE = 8;
-/** It reports the wake word this many frames after the start of the last sound, or later. */
-const REPORT_DELAY_FRAMES = 2;
-/** From the start of the last sound ("-er") to its end. */
-const LAST_SOUND_MS = 200;
-/** More than the spotter's delay, so words spoken meanwhile are kept, but nothing much older. */
+/** Kept from before speech is noticed, so its first sound is not lost. */
 const RECENT_MS = 600;
 const RECENT_CHUNKS = Math.ceil(((RECENT_MS / 1_000) * SAMPLE_RATE) / CHUNK_SAMPLES);
 
-/**
- * "Hey Jupiter" in the model's own word pieces. ":" is the boost; "#" is the threshold,
- * lower wakes more easily.
- */
-const WAKE_WORD = "▁HE Y ▁JU P IT ER :2.0 #0.2";
+/** At rest only the opening of each stretch of speech is transcribed, a few times as it grows. */
+const OPENING_MS = 3_000;
+const CHECK_EVERY_MS = 250;
+/** Quiet this long separates two stretches of speech. */
+const STRETCH_GAP_MS = 300;
 
 export type ListenerEvent =
   { type: "wake" } | { type: "audio"; chunk: Float32Array } | { type: "end"; reason: EndReason };
 
 type Listening = { elapsedMs: number; speechMs: number; silenceMs: number; spoke: boolean };
+/** Speech at rest that may start with the wake word; `opening` is null once ruled out. */
+type Stretch = { opening: Heard[] | null; uncheckedMs: number };
 type Heard = { chunk: Float32Array; speech: boolean };
 
 export class Listener {
-  private stream: Stream;
-  /** Both count from the start of the current stream. */
-  private streamSamples = 0;
-  private decodes = 0;
   /** The last moments at rest, kept only in memory. */
   private recent: Heard[] = [];
+  private stretch: Stretch | null = null;
   private listening: Listening | null = null;
   private trigger: Trigger = "wake-word";
   /** Continuous speech so far while waiting with the "speech" trigger. */
@@ -47,31 +40,15 @@ export class Listener {
   private quietMs = 0;
 
   private constructor(
-    private readonly spotter: KeywordSpotter,
+    private readonly wakeWord: WakeWord,
     private readonly vad: Vad,
     private readonly emit: (event: ListenerEvent) => void,
-  ) {
-    this.stream = spotter.createStream();
-  }
+  ) {}
 
   /** Loads the native library only here, so a broken install cannot stop typed commands. */
   static async open(emit: (event: ListenerEvent) => void): Promise<Listener> {
     const { default: sherpa } = await import("sherpa-onnx-node");
-    const spotter = new sherpa.KeywordSpotter({
-      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-      modelConfig: {
-        transducer: {
-          encoder: modelPath("encoder.onnx"),
-          decoder: modelPath("decoder.onnx"),
-          joiner: modelPath("joiner.onnx"),
-        },
-        tokens: modelPath("tokens.txt"),
-        numThreads: 1,
-        provider: "cpu",
-      },
-      keywordsBuf: WAKE_WORD,
-      keywordsBufSize: Buffer.byteLength(WAKE_WORD),
-    });
+    const wakeWord = await WakeWord.open();
     const vad = new sherpa.Vad(
       {
         sileroVad: {
@@ -86,7 +63,7 @@ export class Listener {
       },
       30,
     );
-    return new Listener(spotter, vad, emit);
+    return new Listener(wakeWord, vad, emit);
   }
 
   /** Time is counted in samples, so a slow computer cannot shorten the user's pause. */
@@ -133,8 +110,6 @@ export class Listener {
 
   /** Forgets everything heard so far and waits for the wake word again. */
   reset(): void {
-    // While waiting for speech the spotter stream is unused, but recent audio and the onset are not.
-    if (this.streamSamples === 0 && !this.listening && this.recent.length === 0) return;
     this.listening = null;
     this.vad.reset();
     this.restart();
@@ -144,9 +119,7 @@ export class Listener {
     this.recent = [];
     this.onsetMs = 0;
     this.quietMs = 0;
-    this.stream = this.spotter.createStream();
-    this.streamSamples = 0;
-    this.decodes = 0;
+    this.stretch = null;
   }
 
   private remember(heard: Heard): void {
@@ -165,40 +138,36 @@ export class Listener {
   }
 
   private rest(heard: Heard): void {
-    this.remember(heard);
-    this.stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: heard.chunk });
-    this.streamSamples += heard.chunk.length;
-    while (this.spotter.isReady(this.stream)) {
-      this.spotter.decode(this.stream);
-      this.decodes += 1;
-      const { keyword, timestamps } = this.spotter.getResult(this.stream);
-      if (keyword === "") continue;
-      this.wake(timestamps.at(-1));
+    if (!this.stretch) {
+      this.remember(heard);
+      if (!heard.speech) return;
+      this.stretch = { opening: this.recent, uncheckedMs: 0 };
+      this.recent = [];
       return;
     }
+    const { stretch } = this;
+    const over = this.quietMs >= STRETCH_GAP_MS;
+    if (stretch.opening) {
+      stretch.opening.push(heard);
+      stretch.uncheckedMs += chunkMs(heard.chunk);
+      const full = stretch.opening.length * chunkMs(heard.chunk) >= OPENING_MS;
+      if (over || full || stretch.uncheckedMs >= CHECK_EVERY_MS) {
+        stretch.uncheckedMs = 0;
+        if (this.wokeIn(stretch.opening)) return;
+      }
+      if (full) stretch.opening = null;
+    }
+    if (over) this.stretch = null;
   }
 
-  /**
-   * Where the wake word ended, in samples of the current stream. The spotter silently restarts
-   * its clock at some decode after 1.5 s without speech, so its date is only right up to a whole
-   * number of decodes; the last sound is the latest such moment the report allows.
-   */
-  private wakeWordEnd(lastSoundSeconds: number): number {
-    const dated = Math.round((lastSoundSeconds * SAMPLE_RATE) / FRAME_SAMPLES);
-    const latest = this.decodes * FRAMES_PER_DECODE - 1 - REPORT_DELAY_FRAMES;
-    const missed = Math.floor((latest - dated) / FRAMES_PER_DECODE);
-    const frame = dated + missed * FRAMES_PER_DECODE;
-    return frame * FRAME_SAMPLES + (LAST_SOUND_MS / 1_000) * SAMPLE_RATE;
-  }
-
-  /** The wake word is reported late, so words already spoken after it are replayed. */
-  private wake(lastSound: number | undefined): void {
-    // Without a date, send only what follows from now on.
-    const wordEnd = lastSound === undefined ? this.streamSamples : this.wakeWordEnd(lastSound);
-    const after = Math.max(0, Math.floor((this.streamSamples - wordEnd) / CHUNK_SAMPLES));
-    const replay = after === 0 ? [] : this.recent.slice(-after);
+  /** Words already spoken after the wake word are replayed; the wake word itself is not. */
+  private wokeIn(opening: Heard[]): boolean {
+    const end = this.wakeWord.endIn(opening.map(({ chunk }) => chunk));
+    // Recognised before its last sound was heard: the next check places the end properly.
+    if (end === null || end > opening.length * CHUNK_SAMPLES) return false;
     this.restart();
-    this.begin(replay);
+    this.begin(opening.slice(Math.ceil(end / CHUNK_SAMPLES)));
+    return true;
   }
 
   private begin(replay: Heard[]): void {

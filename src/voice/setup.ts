@@ -8,16 +8,16 @@ import { promisify } from "node:util";
 import { hasHash, MODEL_DIR, MODEL_SHA256, modelPath, modelsReady } from "./model-files.js";
 
 const RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
-const SPOTTER = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01";
-const SPOTTER_SHA256 = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a";
-const VARIANT = "epoch-12-avg-2-chunk-16-left-64.onnx";
+/** NVIDIA Parakeet 110M, English, CC BY 4.0. */
+const RECOGNIZER = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8";
+const RECOGNIZER_SHA256 = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b";
 
 /** Our file name -> its name inside the archive. */
-const SPOTTER_FILES = {
-  "encoder.onnx": `${SPOTTER}/encoder-${VARIANT}`,
-  "decoder.onnx": `${SPOTTER}/decoder-${VARIANT}`,
-  "joiner.onnx": `${SPOTTER}/joiner-${VARIANT}`,
-  "tokens.txt": `${SPOTTER}/tokens.txt`,
+const RECOGNIZER_FILES = {
+  "encoder.onnx": `${RECOGNIZER}/encoder.int8.onnx`,
+  "decoder.onnx": `${RECOGNIZER}/decoder.int8.onnx`,
+  "joiner.onnx": `${RECOGNIZER}/joiner.int8.onnx`,
+  "tokens.txt": `${RECOGNIZER}/tokens.txt`,
 } as const;
 
 async function download(url: string, path: string, sha256: string): Promise<void> {
@@ -47,8 +47,8 @@ async function setup(): Promise<void> {
   }
   const work = await mkdtemp(join(tmpdir(), "kestrel-voice-"));
   try {
-    const archive = join(work, "spotter.tar.bz2");
-    await download(`${RELEASES}/kws-models/${SPOTTER}.tar.bz2`, archive, SPOTTER_SHA256);
+    const archive = join(work, "recognizer.tar.bz2");
+    await download(`${RELEASES}/asr-models/${RECOGNIZER}.tar.bz2`, archive, RECOGNIZER_SHA256);
     const extracted = join(work, "extracted");
     await mkdir(extracted);
     await promisify(execFile)("/usr/bin/tar", [
@@ -56,7 +56,7 @@ async function setup(): Promise<void> {
       archive,
       "-C",
       extracted,
-      ...Object.values(SPOTTER_FILES),
+      ...Object.values(RECOGNIZER_FILES),
     ]);
     const detector = join(work, "silero_vad.onnx");
     await download(
@@ -67,7 +67,7 @@ async function setup(): Promise<void> {
 
     await mkdir(MODEL_DIR, { recursive: true });
     for (const name of ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"] as const) {
-      await install(join(extracted, SPOTTER_FILES[name]), name);
+      await install(join(extracted, RECOGNIZER_FILES[name]), name);
     }
     await install(detector, "silero_vad.onnx");
     console.log(`Voice models are ready in ${MODEL_DIR}`);
