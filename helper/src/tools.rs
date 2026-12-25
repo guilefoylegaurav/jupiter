@@ -15,6 +15,7 @@ use hush_core::{
 use hush_macos::MacPlatform;
 use serde_json::{Value, json};
 
+use crate::picture::Picture;
 use crate::{Res, err, hush_err};
 
 /// Widest picture `see` returns unless the caller asks for less.
@@ -96,7 +97,8 @@ pub fn events(req: &Value, op: &str) -> Res<Option<Vec<Timed>>> {
 
 /// Every window point the op would touch.
 pub fn points(req: &Value, op: &str, events: Option<&[Timed]>) -> Res<Vec<(f64, f64)>> {
-    if matches!(op, "click_at" | "scroll_at") {
+    let bare_hover = op == "hover" && req.get("id").is_none_or(Value::is_null);
+    if matches!(op, "click_at" | "scroll_at") || bare_hover {
         return Ok(vec![point(req)?]);
     }
     Ok(events
@@ -150,34 +152,52 @@ pub fn menus(platform: &MacPlatform, app: &AppInfo) -> Res<Value> {
     })).collect::<Vec<_>>()}))
 }
 
-/// A JPEG of the window or a window-relative `region`. Never wider than its
-/// size in points; `scale` turns a picture position into window points.
-pub fn see(platform: &MacPlatform, req: &Value, win: &WindowInfo) -> Res<Value> {
+/// A JPEG of the window or a window-relative `region`, never wider than its size in points.
+/// The picture is returned too, so a later input at a point can be checked against it.
+pub fn see(
+    platform: &MacPlatform,
+    req: &Value,
+    win: &WindowInfo,
+    id: u64,
+) -> Res<(Value, Picture)> {
     let region = match req.get("region") {
-        None => None,
+        None => Rect {
+            x: 0.0,
+            y: 0.0,
+            w: win.frame.w,
+            h: win.frame.h,
+        },
         Some(_) => {
             let [x, y, w, h] = numbers(req, "region")?;
-            Some(Rect { x, y, w, h })
+            Rect { x, y, w, h }
         }
     };
-    let points = region.map_or(win.frame.w, |r| r.w).round().max(1.0);
+    if region.x < 0.0
+        || region.y < 0.0
+        || region.is_empty()
+        || region.x + region.w > win.frame.w + SIZE_SLACK
+        || region.y + region.h > win.frame.h + SIZE_SLACK
+    {
+        return Err(err("bad_request", "region must lie inside the window"));
+    }
     let limit = req
         .get("max_width")
         .and_then(Value::as_u64)
         .unwrap_or(SEE_MAX_WIDTH)
         .clamp(1, SEE_MAX_WIDTH);
-    let width = (limit as f64).min(points) as u32;
-    let image = platform.capture(win, region, width).map_err(hush_err)?;
-    Ok(json!({
+    let width = (limit as f64).min(region.w.round().max(1.0)) as u32;
+    let image = platform
+        .capture(win, Some(region), width)
+        .map_err(hush_err)?;
+    let reply = json!({
         "ok": true,
         "window": win.id,
+        "picture": id,
         "jpeg": base64(&image.jpeg),
-        "width": image.width,
-        "height": image.height,
-        "scale": points / f64::from(image.width.max(1)),
-        "origin": region.map_or([0.0, 0.0], |r| [r.x, r.y]),
+        "region": [region.x, region.y, region.w, region.h],
         "window_size": [win.frame.w, win.frame.h],
-    }))
+    });
+    Ok((reply, Picture::new(id, region, width, &image)?))
 }
 
 /// Standard base64, for the picture inside a JSON reply.
@@ -331,6 +351,31 @@ pub fn sent(e: hush_core::Error) -> Value {
 /// doing anything, so `Unsupported` means nothing was sent.
 pub fn action_error(e: hush_core::Error) -> Value {
     let refused = matches!(e, hush_core::Error::Unsupported(_));
+    let mut v = sent(e);
+    v["sent"] = json!(!refused);
+    v
+}
+
+/// Hush refuses to move a window aside in these cases before it opens or moves any. Other
+/// failures can come after that. The texts are those of the pinned Hush.
+pub fn lane_error(e: hush_core::Error) -> Value {
+    let refused = matches!(&e, hush_core::Error::Unsupported(m)
+        if m.starts_with("the user is in ")
+            || m.starts_with("your own ")
+            || m.contains(" has one window and the user can see it"));
+    let mut v = sent(e);
+    v["sent"] = json!(!refused);
+    v
+}
+
+/// Hush looks for the passage before it selects anything, so a missing or repeated one only
+/// moved the focus into the field. The texts are those of the pinned Hush.
+pub fn select_text_error(e: hush_core::Error) -> Value {
+    let refused = match &e {
+        hush_core::Error::Unsupported(_) => true,
+        hush_core::Error::Failed(m) => m == "text not found" || m == "choose a unique passage",
+        _ => false,
+    };
     let mut v = sent(e);
     v["sent"] = json!(!refused);
     v

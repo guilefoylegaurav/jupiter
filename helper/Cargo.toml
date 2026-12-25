@@ -9,12 +9,14 @@ publish = false
 [workspace]
 
 [dependencies]
-# Hush v0.6.1 is d54715572ee6e481394486cdce01bc37f0ff4827 (MIT). Pinned by revision.
-hush-core = { git = "https://github.com/OgnjenAdzic28/hush", rev = "d54715572ee6e481394486cdce01bc37f0ff4827" }
-hush-macos = { git = "https://github.com/OgnjenAdzic28/hush", rev = "d54715572ee6e481394486cdce01bc37f0ff4827" }
+# Hush v0.9.2 is 0ca5662721a306004c032dc8db1fed5f8130a451 (MIT). Pinned by revision.
+hush-core = { git = "https://github.com/OgnjenAdzic28/hush", rev = "0ca5662721a306004c032dc8db1fed5f8130a451" }
+hush-macos = { git = "https://github.com/OgnjenAdzic28/hush", rev = "0ca5662721a306004c032dc8db1fed5f8130a451" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+# Compares what the window shows now with the picture an input was planned on (picture.rs).
+jpeg-decoder = { version = "0.3", default-features = false }
 
 [profile.release]
 opt-level = 3

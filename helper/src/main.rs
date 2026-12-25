@@ -6,7 +6,7 @@
 //! the real accessibility object (`Handle::Ax`). See `registry.rs` for the
 //! ID rules.
 //!
-//! Started from Sleight's `hush-helper`; Hush v0.6.1 is pinned by revision.
+//! Started from Sleight's `hush-helper`; Hush v0.9.2 is pinned by revision.
 //! Build: `npm run build:helper`. The process running it needs macOS Accessibility permission.
 //!
 //! # Protocol
@@ -28,14 +28,16 @@
 //!   Ops: `press`, `select`, `focus`, `take_focus`, `show_menu`, `show`,
 //!   `set_value`, `type`, `key`, `click`, `click_point`, `right_click`,
 //!   `scroll` (`dx`,`dy` lines over the visible part of the element, `repeat` times); `menu`
-//!   (`path`); `lane`, `unlane`, `hand_over`; and at window points, which need
-//!   `expect_size:[w,h]`: `click_at` (`x`,`y`,`button`?,`count`?), `scroll_at`
-//!   (`x`,`y`,`dx`,`dy`), `drag` (`from`,`to`), `timeline` (`events`, Hush's
+//!   (`path`); `lane`, `unlane`, `hand_over`; `select_text` and `paste` (`text`);
+//!   `hover` (`id`, or `x`,`y`; may return `help`); and at window points, which need
+//!   `expect_size:[w,h]` and the `picture` they were chosen from: `click_at` (`x`,`y`,`button`?,`count`?), `scroll_at`
+//!   (`x`,`y`,`dx`,`dy`, `repeat` times), `drag` (`from`,`to`), `timeline` (`events`, Hush's
 //!   "MS VERB ARGS" lines).
 //! - `{"cmd":"menus","pid":N}` → every menu bar item: `path`, `shortcut`, `enabled`.
 //! - `{"cmd":"press_menu","pid":N,"path":[..],"nonce":..}`: for an app with no window.
 //! - `{"cmd":"see","pid":N,"window":W,"region":[x,y,w,h]?,"max_width":N?}` →
-//!   base64 `jpeg`, `scale` and `origin`. Needs Screen Recording permission.
+//!   base64 `jpeg`, its `picture` number and `region`. Needs Screen Recording permission.
+//!   Only the newest picture of a window can be used for an input at a point.
 //! - `{"cmd":"open","name":..,"id":..,"args":[..]?,"env":{..}?,"new_instance":bool?,"nonce":..}`.
 //! - `{"cmd":"script","source":..,"language":"applescript|javascript","nonce":..}`.
 //! - `record_start` (`pid`,`window`) → `recording`; `record_stop` (`recording`,
@@ -55,6 +57,7 @@
 //! - Validation cannot catch a change that the accessibility tree has not yet
 //!   reported (a lag of under 20 ms was measured in Chrome).
 
+mod picture;
 mod pointer;
 mod registry;
 mod tools;
@@ -64,6 +67,7 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use hush_core::platform::HoverDelivery;
 use hush_core::{
     Actions, AppInfo, Button, Error, KeyCombo, Node, Op, Pace, Platform, Poll, Rect, Role, Settle,
     States, WindowInfo,
@@ -71,6 +75,7 @@ use hush_core::{
 use hush_macos::{Element, Handle, MacPlatform};
 use serde_json::{Value, json};
 
+use picture::Picture;
 use pointer::{pointer_checks, visible_center};
 use registry::{Observation, Sig, Verdict, WindowRegistry, clip};
 
@@ -96,6 +101,9 @@ struct Helper {
     /// Nonces of actions already sent: a repeat is refused, never replayed.
     sent: HashSet<String>,
     sent_order: VecDeque<String>,
+    /// The newest picture given out for each window.
+    pictures: HashMap<(u32, u64), Picture>,
+    next_picture: u64,
     /// Recordings started and not yet stopped.
     recordings: HashSet<u64>,
 }
@@ -134,6 +142,7 @@ fn state_names(s: States) -> Vec<&'static str> {
         (States::BUSY, "busy"),
         (States::OFFSCREEN, "offscreen"),
         (States::SCROLLED, "scrolled"),
+        (States::COLLAPSED, "collapsed"),
     ]
     .into_iter()
     .filter(|(f, _)| s.has(*f))
@@ -196,6 +205,16 @@ fn scroll_lines(req: &Value) -> (i32, i32) {
     (lines("dx"), lines("dy"))
 }
 
+/// The wheel events after the first one, for `repeat`. Chrome moves at most one page per wheel
+/// event, so a longer way takes several.
+fn more_scrolls<'a>(req: &Value, x: f64, y: f64) -> Vec<Op<'a, Handle>> {
+    let (dx, dy) = scroll_lines(req);
+    let times = req.get("repeat").and_then(Value::as_u64).unwrap_or(1);
+    (1..times.clamp(1, 20))
+        .map(|_| Op::Scroll { x, y, dx, dy })
+        .collect()
+}
+
 fn u(req: &Value, key: &str) -> Res<u64> {
     req.get(key)
         .and_then(Value::as_u64)
@@ -221,6 +240,8 @@ impl Helper {
             paces: HashMap::new(),
             sent: HashSet::new(),
             sent_order: VecDeque::new(),
+            pictures: HashMap::new(),
+            next_picture: 1,
             recordings: HashSet::new(),
         })
     }
@@ -238,6 +259,7 @@ impl Helper {
         let alive: HashSet<u32> = self.apps.keys().copied().collect();
         self.regs.retain(|(p, _), _| alive.contains(p));
         self.windows.retain(|(p, _), _| alive.contains(p));
+        self.pictures.retain(|(p, _), _| alive.contains(p));
         self.apps
             .get(&pid)
             .cloned()
@@ -252,6 +274,8 @@ impl Helper {
             .retain(|(p, w), _| *p != pid || ids.contains(w));
         // A window that closed takes its IDs with it.
         self.regs.retain(|(p, w), _| *p != pid || ids.contains(w));
+        self.pictures
+            .retain(|(p, w), _| *p != pid || ids.contains(w));
         for w in &list {
             self.windows.insert((pid, w.id), w.clone());
         }
@@ -450,7 +474,11 @@ impl Helper {
             "scroll_at" => {
                 let (x, y) = tools::point(req)?;
                 let (dx, dy) = scroll_lines(req);
-                (Op::Scroll { x, y, dx, dy }, "scroll", vec![])
+                (
+                    Op::Scroll { x, y, dx, dy },
+                    "scroll",
+                    more_scrolls(req, x, y),
+                )
             }
             "select" => (Op::Select(need("select")?), "select", vec![]),
             "focus" => (Op::Focus(need("focus")?), "focus", vec![]),
@@ -466,6 +494,12 @@ impl Helper {
                 "set_value",
                 vec![],
             ),
+            "select_text" => (
+                Op::SelectText(need("select_text")?, text()?),
+                "select_text",
+                vec![],
+            ),
+            "paste" => (Op::Paste(need("paste")?, text()?), "paste", vec![]),
             "type" => (
                 Op::Type {
                     text: text()?,
@@ -540,10 +574,11 @@ impl Helper {
             "scroll" => {
                 let (x, y) = at.ok_or_else(|| err("bad_request", "scroll needs an element id"))?;
                 let (dx, dy) = scroll_lines(req);
-                // Chrome moves at most one page per wheel event, so a longer way takes several.
-                let more = req.get("repeat").and_then(Value::as_u64).unwrap_or(1);
-                let again = (1..more.clamp(1, 20)).map(|_| Op::Scroll { x, y, dx, dy });
-                (Op::Scroll { x, y, dx, dy }, "scroll", again.collect())
+                (
+                    Op::Scroll { x, y, dx, dy },
+                    "scroll",
+                    more_scrolls(req, x, y),
+                )
             }
             // `Helper::right_click` clicks instead when the element has no menu action.
             "right_click" => (Op::ShowMenu(need("right_click")?), "show_menu", vec![]),
@@ -614,7 +649,11 @@ impl Helper {
             _ => Vec::new(),
         };
         if !points.is_empty() {
-            // The size guard below needs the window as it is now.
+            // Hush may first move a covered window off screen, which can resize it. An empty
+            // timeline does only that, so the checks below see the window the input goes to.
+            let app = self.app(pid)?;
+            let win = self.window(pid, req)?;
+            self.platform.play(&app, &win, &[]).map_err(hush_err)?;
             self.list_windows(pid)?;
         }
         let win = self.window(pid, req)?;
@@ -751,16 +790,24 @@ impl Helper {
             pointer_checks(&nodes, i, &win)?;
         }
         let at = match (op_name.as_str(), index) {
-            ("scroll", Some(i)) => Some(visible_center(&nodes, i, &win)?),
+            ("scroll" | "hover", Some(i)) => Some(visible_center(&nodes, i, &win)?),
             // Only a fallback: without a clear point, the menu action is all there is.
             ("right_click", Some(i)) => pointer_checks(&nodes, i, &win)
                 .ok()
                 .and(nodes[i].frame)
                 .map(|f| f.center()),
+            ("hover", None) => Some(tools::point(req)?),
             _ => None,
         };
+        if !points.is_empty() {
+            self.pictures
+                .get(&(pid, win.id))
+                .ok_or_else(picture::no_picture)?
+                .check(&self.platform, req, &win, &points)?;
+        }
         let built = match &events {
             Some(_) => None,
+            None if op_name == "hover" => None,
             None => Some(self.build_op(req, &op_name, handle.as_ref(), node, &path, at)?),
         };
         let validate_ms = ms(t_val);
@@ -771,9 +818,24 @@ impl Helper {
         let want_settle = req.get("settle").and_then(Value::as_bool).unwrap_or(true);
         let before = self.platform.activity(&app);
         let t_perform = Instant::now();
+        let mut help = None;
         let (performed, route) = match built {
             Some((op, _, _)) if op_name == "right_click" => self.right_click(&app, &win, op, at),
             Some((op, route, then)) => (self.perform_all(&app, &win, op, then), route),
+            None if op_name == "hover" => {
+                help = handle.as_ref().and_then(|h| self.platform.help(h));
+                let hovered = self.platform.hover(&app, &win, handle.as_ref(), at);
+                let route = match &hovered {
+                    Ok(HoverDelivery::HelpOnly(text)) => {
+                        help = Some(text.clone());
+                        "help_only"
+                    }
+                    Ok(HoverDelivery::Action) => "hover_action",
+                    Ok(HoverDelivery::Revealed) => "hover_revealed",
+                    Ok(HoverDelivery::Pointer) | Err(_) => "hover",
+                };
+                (hovered.map(|_| ()), route)
+            }
             None => {
                 let played = self
                     .platform
@@ -809,7 +871,11 @@ impl Helper {
         if let Err(e) = performed {
             let mut v = match op_name.as_str() {
                 "menu" => tools::menu_error(e),
-                "show" | "show_menu" | "right_click" => tools::action_error(e),
+                "select_text" => tools::select_text_error(e),
+                "lane" => tools::lane_error(e),
+                "show" | "show_menu" | "right_click" | "unlane" | "hand_over" => {
+                    tools::action_error(e)
+                }
                 _ => tools::sent(e),
             };
             v["id"] = id.map_or(Value::Null, |i| json!(format!("e{i}")));
@@ -820,6 +886,7 @@ impl Helper {
             "performed": route,
             "id": id.map(|i| format!("e{i}")),
             "validated": validated,
+            "help": help,
             "timing": {
                 "validate_ms": validate_ms,
                 "perform_ms": perform_ms,
@@ -903,7 +970,11 @@ impl Helper {
                 // Listed afresh: the reply reports the window's size.
                 self.list_windows(pid)?;
                 let win = self.window(pid, req)?;
-                tools::see(&self.platform, req, &win)
+                let id = self.next_picture;
+                self.next_picture += 1;
+                let (reply, picture) = tools::see(&self.platform, req, &win, id)?;
+                self.pictures.insert((pid, win.id), picture);
+                Ok(reply)
             }
             "script" => {
                 self.once(req).map_err(not_sent)?;
@@ -1020,6 +1091,25 @@ impl Drop for Helper {
     }
 }
 
+/// Ends what outlives a terminated process: a JavaScript script still running in `osascript`,
+/// and the frames of a recording, which show the user's screen.
+fn leave_nothing_running() {
+    let pid = std::process::id().to_string();
+    let _ = std::process::Command::new("/usr/bin/pkill")
+        .args(["-KILL", "-P", &pid, "osascript"])
+        .status();
+    // Hush names its frame folders this way (record.rs, pinned).
+    let ours = format!("hush-recording-{pid}-");
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn main() {
     // Hush starts this program again with this argument to hold the lane's
     // off-screen display, so the display goes away when the lane empties.
@@ -1027,6 +1117,15 @@ fn main() {
         if let Err(e) = hush_macos::serve_lane_display() {
             eprintln!("{e}");
             std::process::exit(1);
+        }
+        return;
+    }
+    // Likewise for a one-shot measurement that Hush's background hover needs.
+    if std::env::args().nth(1).as_deref() == Some("hover-marker") {
+        let wait_for = std::env::args().nth(2).and_then(|id| id.parse().ok());
+        match hush_macos::hover_marker(wait_for) {
+            Some((window, region)) => println!("{window} {region}"),
+            None => std::process::exit(1),
         }
         return;
     }
@@ -1042,6 +1141,7 @@ fn main() {
     std::thread::spawn(|| {
         loop {
             if TERMINATED.load(Ordering::SeqCst) {
+                leave_nothing_running();
                 hush_macos::release_lane();
                 std::process::exit(130);
             }
