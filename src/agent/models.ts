@@ -53,12 +53,13 @@ export type ActionResult =
   /** Nothing was sent because the user paused first; not a refusal of the action. */
   | { kind: "paused"; text: string }
   /** New information and no input: a fresh read, an answer from the user, a hand-over. */
-  | { kind: "observed"; text: string; scope?: string }
+  | { kind: "observed"; text: string; scope?: string; image?: string }
   /**
    * Desktop metadata; it does not establish the outcome of any earlier input. `launch` is set
    * when an app-open request reached macOS (or may have), which is a side effect, not window input.
+   * `image`, here and above, is a base64 JPEG for the model.
    */
-  | { kind: "context"; text: string; launch?: "delivered" | "uncertain" }
+  | { kind: "context"; text: string; launch?: "delivered" | "uncertain"; image?: string }
   | {
       kind: "sent";
       /** Receipt and what changed, as the model reads it. */

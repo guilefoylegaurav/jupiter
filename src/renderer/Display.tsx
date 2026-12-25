@@ -8,13 +8,21 @@ import {
 
 import { Fragment, type RefObject } from "react";
 
-import type { UiView } from "../ui/models.js";
+import type { ApprovalRequest, ApprovalStep, UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
 import { HeardLine } from "./Listening.js";
-import { approvalHeading, concernText, contentNote, visible } from "./wording.js";
+import { approvalHeading, concernText, contentNote, lengthNote, visible } from "./wording.js";
 
 type Decision = Extract<UiView, { kind: "approval" }>;
 type Result = Extract<UiView, { kind: "result" }>;
+
+/** Such an approval gets a taller card. */
+export function hasTextToReview(request: ApprovalRequest): boolean {
+  return (
+    ["type", "replace", "drag", "timeline", "script"].includes(request.step.kind) ||
+    request.contents.length > 0
+  );
+}
 
 export function ApprovalDisplay({
   view,
@@ -27,12 +35,12 @@ export function ApprovalDisplay({
 }) {
   const { request } = view;
   // Text to check needs the room more than the symbol does.
-  const showsText = request.step.kind === "type" || request.contents.length > 0;
+  const showsText = hasTextToReview(request);
   const answer = (choice: "yes" | "no" | "app"): void => {
     void send({ type: "approve", runId: view.runId, approvalId: view.approvalId, choice });
   };
   return (
-    <div className="panel-body decision">
+    <div className={`panel-body decision ${showsText ? "has-text" : ""}`}>
       {!showsText && (
         <div className="state-symbol">
           <ShieldCheckIcon size={25} weight="duotone" />
@@ -40,26 +48,23 @@ export function ApprovalDisplay({
       )}
       <h1>{approvalHeading(request.step)}</h1>
       <p className="target-caption">
-        {visible(request.app)} <span>·</span> {visible(request.window) || "Current window"}
-      </p>
-      <div className="decision-body">
-        {request.step.kind === "type" && (
-          <blockquote className="decision-text">{visible(request.step.text)}</blockquote>
+        {request.step.kind === "script" ? (
+          "Not limited to this window: it can act on any app it names"
+        ) : (
+          <>
+            {visible(request.app)} <span>·</span> {visible(request.window) || "Current window"}
+          </>
         )}
-        {request.contents.map((content, index) => (
-          <Fragment key={index}>
-            <blockquote className="decision-text">
-              {visible(content.text)}
-              {content.clipped && "…"}
-            </blockquote>
-            {contentNote(content) && <p className="decision-draft">{contentNote(content)}</p>}
-          </Fragment>
-        ))}
+      </p>
+      {/* Keyed so that a new request is always read from its start. */}
+      <div className="decision-body" key={view.approvalId}>
         {request.where.length > 0 && (
           <p className="decision-where">{request.where.map(visible).join(" · ")}</p>
         )}
-        <p className="decision-concern">{concernText(request)}</p>
+        <StepText step={request.step} />
+        <Contents request={request} />
       </div>
+      <p className="decision-concern">{concernText(request)}</p>
       <div className="decision-actions">
         <button
           className="secondary-button"
@@ -106,6 +111,62 @@ export function ApprovalDisplay({
         <p className="decision-note">Waiting for your choice. Nothing is approved automatically.</p>
       )}
     </div>
+  );
+}
+
+/** Exactly what would be typed, played or run. */
+function StepText({ step }: { step: ApprovalStep }) {
+  switch (step.kind) {
+    case "type":
+      return <blockquote className="decision-text">{visible(step.text)}</blockquote>;
+    case "replace":
+      return (
+        <>
+          <p className="decision-label">New text</p>
+          {step.text === "" ? (
+            <p className="decision-draft">None. The field will be left empty.</p>
+          ) : (
+            <blockquote className="decision-text">{visible(step.text)}</blockquote>
+          )}
+        </>
+      );
+    case "timeline":
+    case "script":
+      return (
+        <>
+          <p className="decision-label">{lengthNote(step)}</p>
+          <blockquote className="decision-text decision-code">
+            {visible(step.kind === "script" ? step.source : step.events.join("\n"))}
+          </blockquote>
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+/** Text already in the window: what approving would send or, for a replacement, lose. */
+function Contents({ request: { step, contents } }: { request: ApprovalRequest }) {
+  const replaces = step.kind === "replace";
+  return (
+    <>
+      {replaces && <p className="decision-label">In the field now, will be lost</p>}
+      {replaces && contents.length === 0 && (
+        <p className="decision-draft">Kestrel can’t show this field’s current text here.</p>
+      )}
+      {contents.map((content, index) => {
+        const note = contentNote(content, step);
+        return (
+          <Fragment key={index}>
+            <blockquote className="decision-text">
+              {visible(content.text)}
+              {content.clipped && "…"}
+            </blockquote>
+            {note && <p className="decision-draft">{note}</p>}
+          </Fragment>
+        );
+      })}
+    </>
   );
 }
 

@@ -61,6 +61,23 @@ export type WindowSnapshot = {
   retired: string[];
 };
 
+/** One picture of a window; only the newest one can be used for an input at a position. */
+export type WindowPicture = {
+  id: number;
+  /** Base64. */
+  jpeg: string;
+  /** The part of the window it shows, in window points. */
+  region: Frame;
+  /** The window's size when it was taken. */
+  size: { w: number; h: number };
+};
+
+/**
+ * What a bare position was planned on. The helper refuses when the window has another size, or
+ * looks different at the position than in that picture.
+ */
+export type PictureGuard = { picture: number; expect_size: [number, number] };
+
 /** What the caller saw of a target: the helper refuses to act if the item no longer matches. */
 export type Expect = { role: string; name: string; ctx: string };
 
@@ -79,6 +96,13 @@ export type ActInput =
   | { op: "scroll"; id: string; expect: Expect; dx: number; dy: number; repeat: number }
   /** A menu bar item. It acts on the app's focus and selection, so it names no item. */
   | { op: "menu"; id: null; path: string[] }
+  /** Moves the keyboard or the selection only. */
+  | { op: "select" | "take_focus" | "hover"; id: string; expect: Expect }
+  /** `paste` inserts at the caret without Return keys; `set_value` replaces the whole field. */
+  | { op: "set_value" | "select_text" | "paste"; id: string; expect: Expect; text: string }
+  | PointInput
+  /** Off the user's screen, back again, or handed to the user. */
+  | { op: "lane" | "unlane" | "hand_over"; id: null }
   | { op: "type"; text: string; id: string; expect: Expect }
   | { op: "type"; text: string; id: null; expect: null }
   /**
@@ -86,6 +110,41 @@ export type ActInput =
    * object, not keyboard focus; the runner checks focus against a fresh read.
    */
   | { op: "key"; combo: string; repeat: number; id: string; expect: Expect };
+
+/** Input at window points instead of an item. */
+export type PointInput = { id: null } & (
+  | (PictureGuard & {
+      op: "click_at";
+      x: number;
+      y: number;
+      button: "left" | "right";
+      count: 1 | 2;
+    })
+  /** Wheel lines right and down, sent `repeat` times. */
+  | (PictureGuard & {
+      op: "scroll_at";
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      repeat: number;
+    })
+  | (PictureGuard & { op: "hover"; x: number; y: number })
+  | (PictureGuard & { op: "drag"; from: [number, number]; to: [number, number] })
+  /** Hush's "MS VERB ARGS" lines; one with keys only needs no picture. */
+  | (Partial<PictureGuard> & { op: "timeline"; events: string[] })
+);
+
+export type ScriptLanguage = "applescript" | "javascript";
+
+/** What a script did. Nothing can tell which effects a failed one already had. */
+export type ScriptResult =
+  | { kind: "done"; output: string }
+  | { kind: "refused"; message: string }
+  | { kind: "uncertain"; message: string; transport: boolean };
+
+/** Where the agent acted during a recording, for the cursor drawn into the video. */
+export type RecordingMark = { at_ms: number; x: number; y: number; gesture: "click" };
 
 export type ActRequest = {
   pid: number;
@@ -112,6 +171,8 @@ export type ActResult =
       kind: "sent";
       /** How the helper delivered it: `press`, `select`, `type`, ... */
       performed: string;
+      /** The hovered control's own help text. */
+      help: string | null;
       after: WindowSnapshot | null;
       /** Why `after` is missing, when the read afterwards failed. */
       afterError: string | null;

@@ -636,6 +636,36 @@ h1 {
   gap: 8px;
   flex: 1;
   min-height: 0;
+  /* The one part that scrolls, so long text never covers or moves the buttons. */
+  overflow-y: auto;
+}
+/* Always drawn, unlike the system's: it shows that there is more to read. */
+.decision-body::-webkit-scrollbar {
+  width: 12px;
+}
+.decision-body::-webkit-scrollbar-thumb {
+  background: var(--ring);
+  background-clip: padding-box;
+  border: 0 solid transparent;
+  border-left-width: 6px;
+  border-radius: 0 3px 3px 0;
+}
+/* Smaller words around it leave more room for the text itself. */
+.decision.has-text h1 {
+  font-size: 16px;
+  line-height: 21px;
+  letter-spacing: -0.35px;
+  /* Room for both ends of a drag. */
+  -webkit-line-clamp: 4;
+}
+.decision.has-text .target-caption {
+  margin-bottom: 8px;
+}
+.decision.has-text .decision-body {
+  min-height: 48px;
+}
+.decision.has-text .decision-actions {
+  margin-top: 10px;
 }
 .decision-text {
   margin: 0;
@@ -644,14 +674,19 @@ h1 {
   overflow-wrap: anywhere;
   /* The literal text to be typed: spaces are shown as they will be sent. */
   white-space: pre-wrap;
-  overflow-y: auto;
   padding: 9px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--field);
   min-height: 40px;
-  flex: 0 1 auto;
+  flex: none;
 }
+.decision-code {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 17px;
+}
+.decision-label,
 .decision-where,
 .decision-draft,
 .decision-concern {
@@ -659,6 +694,9 @@ h1 {
   line-height: 16px;
   overflow-wrap: anywhere;
   flex-shrink: 0;
+}
+.decision-label {
+  color: var(--secondary);
 }
 .decision-where {
   color: var(--secondary);
@@ -671,6 +709,7 @@ h1 {
 }
 .decision-concern {
   color: var(--muted);
+  margin-top: 8px;
 }
 .decision-actions {
   display: grid;

@@ -6,6 +6,7 @@
 import type { JSONSchema7 } from "ai";
 
 import type { DoneOutcome, Question, ToolCall, ToolSpec } from "./models.js";
+import { WINDOW_TOOLS } from "./window-tools.js";
 
 const ITEM_ID: JSONSchema7 = {
   type: "string",
@@ -192,6 +193,7 @@ export const TOOLS: ToolSpec[] = [
   MENUS,
   MENU,
   READ,
+  ...WINDOW_TOOLS,
   ASK_USER,
   DONE,
 ];

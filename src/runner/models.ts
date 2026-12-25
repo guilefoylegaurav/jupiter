@@ -18,6 +18,15 @@ export type ApprovalStep =
   | { kind: "click"; control: ApprovalControl }
   | { kind: "double_click"; control: ApprovalControl }
   | { kind: "right_click"; control: ApprovalControl }
+  | { kind: "select"; control: ApprovalControl }
+  /** Everything in the field is lost; the request's contents hold what it says now. */
+  | { kind: "replace"; text: string; control: ApprovalControl }
+  | { kind: "drag"; from: ApprovalControl; to: ApprovalControl }
+  /** Exactly the events that would play. */
+  | { kind: "timeline"; events: string[] }
+  /** Exactly the script that would run. */
+  | { kind: "script"; language: string; source: string }
+  | { kind: "record" }
   /** Menu bar titles from the top down. */
   | { kind: "menu"; path: string[] }
   /** `text` is exactly what would be typed. */
@@ -26,7 +35,7 @@ export type ApprovalStep =
   | { kind: "key"; key: string; repeat: number; control: ApprovalControl | null };
 
 /** Why the policy asks: a detected change, a protected setting or terminal, or an unknown effect. */
-export type ApprovalConcern = "submit" | "delete" | "upload" | "security" | "unclear";
+export type ApprovalConcern = "submit" | "delete" | "upload" | "replace" | "security" | "unclear";
 
 /** Text already in the form or message box, which approving would send. */
 export type ApprovalContent = {

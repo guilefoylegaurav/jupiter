@@ -68,6 +68,26 @@ export function scrollArea(snapshot: WindowSnapshot, node: SnapshotNode): Snapsh
   return node;
 }
 
+/**
+ * Every listed item at a window position, smallest first. The window text does not say which
+ * one is drawn on top, and something unlisted can cover them all.
+ */
+export function itemsAt(snapshot: WindowSnapshot, x: number, y: number): SnapshotNode[] {
+  const found: Array<{ node: SnapshotNode; area: number }> = [];
+  for (const node of snapshot.nodes) {
+    const { frame } = node;
+    if (!frame || node.dup) continue;
+    if (node.states.some((state) => ["hidden", "offscreen", "scrolled"].includes(state))) continue;
+    const inside = x >= frame.x && x < frame.x + frame.w && y >= frame.y && y < frame.y + frame.h;
+    if (inside) found.push({ node, area: frame.w * frame.h });
+  }
+  // Of equal frames the later one is the inner one.
+  return found
+    .reverse()
+    .sort((a, b) => a.area - b.area)
+    .map(({ node }) => node);
+}
+
 /** The web page an item belongs to; null for the browser's own controls and native apps. */
 export function webAncestor(snapshot: WindowSnapshot, node: SnapshotNode): SnapshotNode | null {
   const byIndex = new Map(snapshot.nodes.map((item) => [item.i, item]));

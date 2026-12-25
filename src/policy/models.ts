@@ -16,7 +16,7 @@ export type Assessment =
   | { kind: "routine"; reason: string }
   | {
       kind: "change";
-      effect: "submit" | "delete" | "upload";
+      effect: "submit" | "delete" | "upload" | "replace";
       reason: string;
     }
   | { kind: "user-step" | "always-ask" | "unclear"; reason: string };

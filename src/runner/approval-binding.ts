@@ -6,7 +6,9 @@
 import type { ActInput, SnapshotNode, WindowSnapshot } from "../helper/models.js";
 import { insideText } from "../observation/field.js";
 import { windowTitle } from "../observation/render.js";
-import { BOUNDARIES, isTextEntry, webAncestor } from "../policy/context.js";
+import { isPointInput } from "../policy/assess.js";
+import { BOUNDARIES, isTextEntry, itemsAt, webAncestor } from "../policy/context.js";
+import { pointsOf } from "../policy/pointing.js";
 
 /** Large enough for a composer or form, small enough to leave out the page around it. */
 const MAX_REGION_ITEMS = 60;
@@ -25,7 +27,7 @@ export type ApprovalBinding = {
 };
 
 export function bindApproval(snapshot: WindowSnapshot, input: ActInput): ApprovalBinding {
-  const regionId = approvalRegion(snapshot, input.id)?.id ?? null;
+  const regionId = approvalRegion(snapshot, input.id ?? listedAt(snapshot, input))?.id ?? null;
   return { input, regionId, evidence: gather(snapshot, input, regionId) };
 }
 
@@ -83,11 +85,17 @@ function gather(
   return {
     session: [snapshot.session, snapshot.pid, snapshot.window],
     page: [stableTitle(windowTitle(snapshot)), stableTitle(web?.name ?? "")],
-    // A menu command goes to whatever has the keyboard.
+    // A menu command, and the keys of a timeline, go to whatever has the keyboard.
     target:
-      input.op === "menu"
+      input.op === "menu" || input.op === "timeline"
         ? items.filter((node) => node.states.includes("focused")).map((node) => node.id)
-        : target && [...describe(target, targetStates), target.ctx],
+        : isPointInput(input)
+          ? pointsOf(input).map(([x, y]) =>
+              itemsAt(snapshot, x, y)
+                .filter((node) => !BOUNDARIES.has(node.role))
+                .map((node) => [...describe(node, targetStates), node.ctx]),
+            )
+          : target && [...describe(target, targetStates), target.ctx],
     region:
       region &&
       itemsIn(snapshot, region)
@@ -104,6 +112,12 @@ function gather(
     // Which chat, row or tab is open. Labels are left out: previews and tab titles are live.
     selection: items.filter((node) => node.states.includes("selected")).map((node) => node.id),
   };
+}
+
+/** The innermost item with an ID where a pointer input starts: the row an icon sits in. */
+function listedAt(snapshot: WindowSnapshot, input: ActInput): string | null {
+  const [start] = isPointInput(input) ? pointsOf(input) : [];
+  return (start && itemsAt(snapshot, ...start).find((node) => node.id !== null)?.id) ?? null;
 }
 
 function describe(

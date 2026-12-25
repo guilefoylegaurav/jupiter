@@ -72,7 +72,7 @@ type Task = {
 /** One reply as it happened: what goes into history, and whether it ended the task. */
 type Reply = {
   text: string;
-  calls: Array<{ call: ToolCall; result: string }>;
+  calls: Array<{ call: ToolCall; result: string; image?: string }>;
   end: TaskEnd | null;
   interrupted: string | null;
 };
@@ -273,6 +273,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       reply.calls.push({
         call,
         result: nudge === null ? result.text : `${result.text}\n[Kestrel note: ${nudge}]`,
+        ...("image" in result ? { image: result.image } : {}),
       });
       deps.onEvent({ type: "action", call, result });
 

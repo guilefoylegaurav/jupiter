@@ -11,8 +11,10 @@ import {
   type Frame,
   type HelperFailure,
   type MenuEntry,
+  type ScriptResult,
   type SnapshotNode,
   type WindowInfo,
+  type WindowPicture,
   type WindowSnapshot,
 } from "./models.js";
 
@@ -73,6 +75,31 @@ export function parseMenus(reply: Reply): MenuEntry[] {
   });
 }
 
+export function parsePicture(reply: Reply): WindowPicture {
+  const size = list(reply, "window_size");
+  const [w, h] = size;
+  if (typeof w !== "number" || typeof h !== "number") throw badReply('"window_size" is not [w,h]');
+  return {
+    id: num(reply, "picture"),
+    jpeg: str(reply, "jpeg"),
+    region: frame(reply.region, "region"),
+    size: { w, h },
+  };
+}
+
+export function parseScriptReply(reply: Reply): ScriptResult {
+  if (reply.ok === true) return { kind: "done", output: str(reply, "output") };
+  const message = failureOf(reply)?.message ?? "no message";
+  if (reply.sent === false || message.startsWith("the script doesn't compile")) {
+    return { kind: "refused", message };
+  }
+  return { kind: "uncertain", message, transport: false };
+}
+
+export function parseRecording(reply: Reply): number {
+  return num(reply, "recording");
+}
+
 export function parseSnapshot(reply: Reply): WindowSnapshot {
   return {
     session: str(reply, "session"),
@@ -115,7 +142,8 @@ function parseNode(item: unknown): SnapshotNode {
 export function parseActReply(reply: Reply): ActResult {
   if (reply.ok === true) {
     const performed = typeof reply.performed === "string" ? reply.performed : "sent";
-    return { kind: "sent", performed, ...afterRead(reply) };
+    const help = typeof reply.help === "string" && reply.help.trim() !== "" ? reply.help : null;
+    return { kind: "sent", performed, help, ...afterRead(reply) };
   }
   const error = asObject(reply.error);
   const kind = typeof error?.kind === "string" ? error.kind : "unknown";

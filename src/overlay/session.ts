@@ -698,6 +698,26 @@ export class OverlaySession {
 
   private async execute(run: ActiveRun, text: string): Promise<void> {
     try {
+      const view = await this.outcome(run, text);
+      // Saving a recording can take a while, and there is nothing left to pause.
+      run.steering.close();
+      if (this.state.view.kind === "acting") {
+        this.update({ view: { ...this.state.view, canPause: false } });
+      }
+      const notes = await run.runner.finish();
+      const message = [view.message, ...notes].join("\n");
+      this.update({ view: { ...view, message } });
+    } finally {
+      await run.trace?.close();
+      this.spokenSteer = null;
+      this.run = null;
+      this.work = null;
+    }
+  }
+
+  /** Runs the task to its end and says how it ended, whatever went wrong. */
+  private async outcome(run: ActiveRun, text: string): Promise<ResultView> {
+    try {
       run.trace = await RunTrace.open({
         model: this.options.model,
         mode: this.options.mode,
@@ -723,7 +743,7 @@ export class OverlaySession {
       // Stop can abort the app opener mid-request; the loop then ends as stopped, not thrown.
       if (end.status === "stopped") run.uncertain ||= run.dispatching;
       run.trace?.end(end);
-      this.update({ view: resultView(run, end) });
+      return resultView(run, end);
     } catch (error) {
       run.trace?.record({
         type: "run.error",
@@ -734,19 +754,12 @@ export class OverlaySession {
       const message = run.stop.signal.aborted
         ? stoppedMessage(run)
         : `${describe(error)}${failureSuffix(run)}`;
-      this.update({
-        view: {
-          kind: "result",
-          outcome: run.uncertain ? "uncertain" : run.stop.signal.aborted ? "stopped" : "failed",
-          target: targetForUi(run),
-          message,
-        },
-      });
-    } finally {
-      await run.trace?.close();
-      this.spokenSteer = null;
-      this.run = null;
-      this.work = null;
+      return {
+        kind: "result",
+        outcome: run.uncertain ? "uncertain" : run.stop.signal.aborted ? "stopped" : "failed",
+        target: targetForUi(run),
+        message,
+      };
     }
   }
 
@@ -894,7 +907,9 @@ function joined(before: string | null | undefined, text: string): string {
   return [before?.trim(), text.trim()].filter(Boolean).join(" ");
 }
 
-function resultView(run: ActiveRun, end: TaskEnd): UiView {
+type ResultView = Extract<UiView, { kind: "result" }>;
+
+function resultView(run: ActiveRun, end: TaskEnd): ResultView {
   if (end.status === "stopped") {
     return {
       kind: "result",

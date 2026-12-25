@@ -4,7 +4,7 @@ import { useCallback } from "react";
 
 import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
-import { ApprovalDisplay, ResultDisplay } from "./Display.js";
+import { ApprovalDisplay, ResultDisplay, hasTextToReview } from "./Display.js";
 import { ListeningStatus, MicrophoneButton, SpokenPause, Wave } from "./Listening.js";
 import { PausedRun } from "./PausedRun.js";
 import { Question } from "./Question.js";
@@ -20,6 +20,7 @@ import { activityText, namesItsApp, visible } from "./wording.js";
 const PANEL_HEIGHT: Partial<Record<SurfaceSize, string>> = {
   input: "min(316px, calc(100vh - 48px))",
   expanded: "min(396px, calc(100vh - 48px))",
+  review: "min(560px, calc(100vh - 48px))",
   result: "auto",
 };
 
@@ -32,7 +33,9 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
         ? "acting"
         : "compact"
       : state.view.kind === "approval" || state.view.kind === "question"
-        ? "expanded"
+        ? state.view.kind === "approval" && hasTextToReview(state.view.request)
+          ? "review"
+          : "expanded"
         : state.view.kind === "paused"
           ? // With the microphone on, the pause is spoken to, not typed into.
             state.microphone === "on"

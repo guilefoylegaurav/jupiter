@@ -28,7 +28,7 @@ export function noteMessage(text: string): ModelMessage {
  */
 export function replyMessages(
   text: string,
-  calls: ReadonlyArray<{ call: ToolCall; result: string }>,
+  calls: ReadonlyArray<{ call: ToolCall; result: string; image?: string }>,
 ): ModelMessage[] {
   const content: Array<TextPart | ToolCallPart> = [];
   if (text !== "") content.push({ type: "text", text });
@@ -46,11 +46,20 @@ export function replyMessages(
 
   const messages: ModelMessage[] = [{ role: "assistant", content }];
   if (calls.length > 0) {
-    const results: ToolResultPart[] = calls.map(({ call, result }) => ({
+    const results: ToolResultPart[] = calls.map(({ call, result, image }) => ({
       type: "tool-result",
       toolCallId: call.id,
       toolName: call.name,
-      output: { type: "text", value: result },
+      output:
+        image === undefined
+          ? { type: "text", value: result }
+          : {
+              type: "content",
+              value: [
+                { type: "text", text: result },
+                { type: "file", mediaType: "image/jpeg", data: { type: "data", data: image } },
+              ],
+            },
     }));
     messages.push({ role: "tool", content: results });
   }

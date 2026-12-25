@@ -5,7 +5,7 @@ import { renderChanges, type Change } from "../observation/diff.js";
 import { renderNode, renderSnapshot } from "../observation/render.js";
 import { scrollArea } from "../policy/context.js";
 import type { Activity } from "../ui/models.js";
-import type { InputAction } from "./action.js";
+import type { InputAction, Position } from "./action.js";
 import { describeControl } from "./approval.js";
 
 /** Above this many changed lines, or half the window, the model gets the whole window. */
@@ -16,30 +16,119 @@ const MAX_IN_VIEW = 80;
 /** Labels only; typed text never reaches the activity display. */
 export function dispatchActivity(action: InputAction, node: SnapshotNode | null): Activity {
   const label = node ? describeControl(node).label : null;
-  if (action.tool === "type") return { kind: "typing", field: label };
-  if (action.tool === "key") return { kind: "key", key: action.combo.trim().toLowerCase() };
-  if (action.tool === "scroll" || action.tool === "show") return { kind: "scrolling" };
-  if (action.tool === "menu") return { kind: "menu", item: action.path.at(-1) ?? "" };
-  if (action.tool === "right_click") return { kind: "right-clicking", control: label };
-  return { kind: "clicking", control: label };
+  switch (action.tool) {
+    case "type":
+    case "paste":
+    case "set_value":
+      return { kind: "typing", field: label };
+    case "key":
+      return { kind: "key", key: action.combo.trim().toLowerCase() };
+    case "scroll":
+    case "scroll_at":
+    case "show":
+      return { kind: "scrolling" };
+    case "menu":
+      return { kind: "menu", item: action.path.at(-1) ?? "" };
+    case "click":
+    case "double_click":
+      return { kind: "clicking", control: label };
+    case "right_click":
+      return { kind: "right-clicking", control: label };
+    case "click_at":
+      return { kind: action.button === "right" ? "right-clicking" : "clicking", control: label };
+    case "select":
+    case "select_text":
+    case "focus":
+      return { kind: "selecting", control: label };
+    case "hover":
+    case "hover_at":
+      return { kind: "hovering", control: label };
+    case "drag":
+      return { kind: "dragging" };
+    case "timeline":
+      return { kind: "playing" };
+    case "place_window":
+      return { kind: "moving-window" };
+  }
+}
+
+/** What the no-effect guard counts by; null where a repeat is not the same attempt again. */
+export function targetKey(action: InputAction): string | null {
+  switch (action.tool) {
+    case "key":
+    case "timeline":
+    case "place_window":
+      return null;
+    case "menu":
+      return `menu ${action.path.join(" > ")}`;
+    case "click_at":
+    case "scroll_at":
+    case "hover_at":
+      return `position ${at(action)}`;
+    case "drag":
+      return `position ${at(action.from)} to ${at(action.to)}`;
+    default:
+      return action.id;
+  }
+}
+
+function at({ x, y }: Position): string {
+  return `${String(x)},${String(y)}`;
 }
 
 export function windowText(snapshot: WindowSnapshot): string {
   return `The window now:\n${wrapScreen(renderSnapshot(snapshot))}`;
 }
 
-/** For the model: IDs only; screen text reaches it only inside screen boundaries. */
+/**
+ * For the model: IDs, positions and its own words only; screen text reaches it only inside
+ * screen boundaries.
+ */
 export function receipt(action: InputAction): string {
-  if (action.tool === "click") return `clicked ${action.id}`;
-  if (action.tool === "double_click") return `double-clicked ${action.id}`;
-  if (action.tool === "right_click") return `right-clicked ${action.id}`;
-  if (action.tool === "show") return `scrolled ${action.id} into view`;
-  if (action.tool === "scroll") return `scrolled ${action.direction} at ${action.id}`;
-  if (action.tool === "menu") return `chose menu ${JSON.stringify(action.path)}`;
-  if (action.tool === "type") {
-    return `typed ${JSON.stringify(action.text)}${action.id ? ` into ${action.id}` : ""}`;
+  switch (action.tool) {
+    case "click":
+      return `clicked ${action.id}`;
+    case "double_click":
+      return `double-clicked ${action.id}`;
+    case "right_click":
+      return `right-clicked ${action.id}`;
+    case "click_at": {
+      const how = action.button === "right" ? "right-clicked" : "clicked";
+      return `${how} at ${at(action)}${action.count === 2 ? " twice" : ""}`;
+    }
+    case "show":
+      return `scrolled ${action.id} into view`;
+    case "scroll":
+      return `scrolled ${action.direction} at ${action.id}`;
+    case "scroll_at":
+      return `scrolled ${action.direction} at ${at(action)}`;
+    case "menu":
+      return `chose menu ${JSON.stringify(action.path)}`;
+    case "type":
+      return `typed ${JSON.stringify(action.text)}${action.id ? ` into ${action.id}` : ""}`;
+    case "paste":
+      return `pasted ${JSON.stringify(action.text)} into ${action.id}`;
+    case "set_value":
+      return `replaced the text of ${action.id} with ${JSON.stringify(action.text)}`;
+    case "select_text":
+      return `selected ${JSON.stringify(action.text)} in ${action.id}`;
+    case "select":
+      return `selected ${action.id}`;
+    case "focus":
+      return `focused ${action.id}`;
+    case "hover":
+      return `hovered over ${action.id}`;
+    case "hover_at":
+      return `hovered at ${at(action)}`;
+    case "drag":
+      return `dragged from ${at(action.from)} to ${at(action.to)}`;
+    case "timeline":
+      return `played a timeline of ${String(action.events.length)} event lines`;
+    case "place_window":
+      return `place_window ${action.where}`;
+    case "key":
+      return `pressed ${action.combo}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}`;
   }
-  return `pressed ${action.combo}${action.repeat > 1 ? ` ×${String(action.repeat)}` : ""}`;
 }
 
 export function changesText(changes: Change[], after: WindowSnapshot): string {

@@ -20,6 +20,17 @@ export type Activity =
   | { kind: "thinking" }
   | { kind: "clicking"; control: string | null }
   | { kind: "right-clicking"; control: string | null }
+  | { kind: "hovering"; control: string | null }
+  | { kind: "selecting"; control: string | null }
+  | { kind: "dragging" }
+  /** A timeline of keys and pointer events. */
+  | { kind: "playing" }
+  | { kind: "moving-window" }
+  /** Taking a picture of the window. */
+  | { kind: "seeing" }
+  /** For the window to change or show something. */
+  | { kind: "waiting" }
+  | { kind: "scripting" }
   | { kind: "scrolling" }
   | { kind: "reading-menus" }
   /** The chosen item's title, like "Zoom In". */
@@ -125,7 +136,15 @@ export type UiCommand =
   | { type: "answer"; runId: string; questionId: string; answer: Answer };
 
 export type CommandReply = { ok: true } | { ok: false; message: string };
-export const SURFACE_SIZES = ["compact", "acting", "input", "expanded", "result"] as const;
+/** "review" is an approval with text to read, such as a script. */
+export const SURFACE_SIZES = [
+  "compact",
+  "acting",
+  "input",
+  "expanded",
+  "review",
+  "result",
+] as const;
 export type SurfaceSize = (typeof SURFACE_SIZES)[number];
 export type LayoutRequest = {
   size: SurfaceSize;

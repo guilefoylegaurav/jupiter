@@ -7,6 +7,7 @@ import type { HelperProcess } from "../helper/process.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import type { AskUser } from "../runner/models.js";
 import { pause } from "../runner/pause.js";
+import { finishRun, newRunState } from "../runner/run-state.js";
 import { HelperRunner } from "../runner/runner.js";
 import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
@@ -53,6 +54,16 @@ const FRONT_TOOLS = new Set([
   "show",
   "menus",
   "menu",
+  "set_value",
+  "select_text",
+  "paste",
+  "select",
+  "focus",
+  "hover",
+  "click_at",
+  "scroll_at",
+  "drag",
+  "timeline",
 ]);
 
 /** One run's inventory references, selected window, and per-app allowance state. */
@@ -63,7 +74,8 @@ export class DesktopRunner implements ActionRunner {
   private generation = 0;
   private replyGeneration = 0;
   private readonly permissions: RunPermissions = { allowChanges: new Set() };
-  private readonly typed: string[] = [];
+  /** Shared by every window of the run, and put back by `finish`. */
+  private readonly state = newRunState();
 
   constructor(private readonly options: Options) {}
 
@@ -120,7 +132,9 @@ export class DesktopRunner implements ActionRunner {
         return refused("The target changed in this reply. Observe its new contents before acting.");
       }
       await validateApplication(this.options.helper, active.target, signal);
-      if (FRONT_TOOLS.has(call.name) && !active.raised) {
+      // Raising a window that was moved aside would bring it back in the user's way.
+      const aside = this.state.aside.has(active.target.window);
+      if (FRONT_TOOLS.has(call.name) && !active.raised && !aside) {
         active.raised = true;
         const raised = await raiseWindow(active.target, signal);
         this.options.trace?.({
@@ -146,6 +160,11 @@ export class DesktopRunner implements ActionRunner {
       }
       throw error;
     }
+  }
+
+  /** Call once however the run ended; returns what the user should know, failures included. */
+  async finish(): Promise<string[]> {
+    return finishRun(this.options.helper, this.state);
   }
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {
@@ -190,7 +209,7 @@ export class DesktopRunner implements ActionRunner {
       ask: this.options.ask,
       mode: this.options.mode,
       permissions: this.permissions,
-      typed: this.typed,
+      run: this.state,
       referencePrefix: `w${String(this.generation)}_`,
       ...(this.options.trace ? { trace: this.options.trace } : {}),
       ...(this.options.isPaused ? { isPaused: this.options.isPaused } : {}),

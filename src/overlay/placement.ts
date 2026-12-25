@@ -16,6 +16,7 @@ const SIZES: Record<SurfaceSize, Extent> = {
   acting: { width: 388, height: ORB + 2 * PADDING.y },
   input: { width: 420, height: 364 },
   expanded: { width: 420, height: 444 },
+  review: { width: 420, height: 608 },
   result: { width: 420, height: 608 },
 };
 

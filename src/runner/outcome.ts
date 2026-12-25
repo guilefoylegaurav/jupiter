@@ -5,7 +5,7 @@
 
 import type { WindowSnapshot } from "../helper/models.js";
 import { diffSnapshots, type Change } from "../observation/diff.js";
-import { comparable, fieldText } from "../observation/field.js";
+import { comparable, fieldText, type FieldText } from "../observation/field.js";
 import { isEditorSurface, isTextEntry, scrollArea } from "../policy/context.js";
 import { itemsIn } from "./approval-binding.js";
 import { pause } from "./pause.js";
@@ -16,7 +16,7 @@ const SETTLE_WAITS_MS = [60, 150, 400];
 export type Outcome = {
   after: WindowSnapshot;
   changes: Change[];
-  /** Whether the field shows the typed text; null when the input typed into no text field. */
+  /** Whether the field shows the typed text; null when nothing was typed or it cannot be told. */
   textShown: boolean | null;
   /** Whether the content moved the way it was scrolled; null for any other input. */
   moved: boolean | null;
@@ -114,12 +114,18 @@ function showsTyped(
 ): boolean | null {
   const target = before.nodes.find((node) => node.id === typed.id && !node.dup);
   if (!target || !(isTextEntry(target) || isEditorSurface(before, target))) return null;
-  const now = shownText(after, typed.id);
+  const [was, now] = [shownText(before, typed.id), shownText(after, typed.id)];
+  const wanted = comparable(typed.text);
   // Text that was already there is no evidence of this input.
-  return now !== shownText(before, typed.id) && now.includes(comparable(typed.text));
+  if (now.text !== was.text && now.text.includes(wanted)) return true;
+  if (!now.clipped) return false;
+  // Only the start of a long value is readable, so the new text may lie beyond it.
+  return was.text === "" && wanted.startsWith(now.text) ? true : null;
 }
 
-function shownText(snapshot: WindowSnapshot, id: string): string {
+function shownText(snapshot: WindowSnapshot, id: string): FieldText {
   const field = snapshot.nodes.find((node) => node.id === id && !node.dup);
-  return field ? comparable(fieldText(snapshot, field).text) : "";
+  if (!field) return { text: "", clipped: false };
+  const { text, clipped } = fieldText(snapshot, field);
+  return { text: comparable(text), clipped };
 }

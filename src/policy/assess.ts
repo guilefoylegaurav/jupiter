@@ -2,7 +2,8 @@
  * A bounded heuristic, not a proof of safety. Uses Hush's actual role words and
  * observed controls; no model-declared risk, DOM assumptions, or extra model call.
  */
-import type { ActInput, SnapshotNode, WindowSnapshot } from "../helper/models.js";
+import type { ActInput, PointInput, SnapshotNode, WindowSnapshot } from "../helper/models.js";
+import { fieldText } from "../observation/field.js";
 import {
   contextText,
   describeLocalContext,
@@ -12,6 +13,7 @@ import {
 } from "./context.js";
 import { assessMenu } from "./menu.js";
 import type { Assessment, LocalContext } from "./models.js";
+import { assessPointing, type AssessItem } from "./pointing.js";
 import {
   DELETE,
   GRANT,
@@ -39,6 +41,9 @@ const ADDRESS_BAR =
 /** Chrome reads this keyboard hint out with every address suggestion; clicking opens it. */
 const SUGGESTION_HINT = /,?\s*press tab then enter to remove suggestion\.?/iu;
 const SUBMISSION = ["enter", "return"];
+const POINT_OPS = ["click_at", "scroll_at", "hover", "drag", "timeline"];
+/** Inputs that put text into a field. */
+const WRITES = ["type", "paste", "set_value"];
 
 /** Labels whose text must not be repeated on screen, whatever the field's role. */
 export function isSecretLabel(name: string): boolean {
@@ -47,15 +52,36 @@ export function isSecretLabel(name: string): boolean {
 
 export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): Assessment {
   if (input.op === "menu") return assessMenu(input.path, snapshot, app);
+  if (input.op === "lane" || input.op === "unlane" || input.op === "hand_over") {
+    return {
+      kind: "routine",
+      reason: "Move the window, or open another one of the app to work in.",
+    };
+  }
+  if (isPointInput(input)) {
+    return assessPointing(input, snapshot, app, (op, node) =>
+      assessTarget(itemInput(op), node, snapshot, app),
+    );
+  }
   const target = input.id
     ? snapshot.nodes.find((node) => node.id === input.id && !node.dup)
     : undefined;
   if (!target) return unclear("Kestrel didn’t see where this input would go.");
+  return assessTarget(input, target, snapshot, app);
+}
+
+/** An input to one item the window lists. */
+function assessTarget(
+  input: ActInput,
+  target: SnapshotNode,
+  snapshot: WindowSnapshot,
+  app: string,
+): Assessment {
   const context = describeLocalContext(snapshot, target);
   const name = target.name?.trim() ?? "";
 
   if (
-    input.op === "type" &&
+    (WRITES.includes(input.op) || input.op === "select_text") &&
     (target.role === "password" || (target.role !== "search" && SECRET.test(name)))
   ) {
     return {
@@ -66,6 +92,11 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   if (input.op === "scroll" || input.op === "show") {
     return { kind: "routine", reason: "Scroll without changing anything." };
   }
+  if (input.op === "hover" || input.op === "take_focus" || input.op === "select_text") {
+    return { kind: "routine", reason: "Point, focus or select without changing anything." };
+  }
+  const text =
+    input.op === "type" || input.op === "paste" || input.op === "set_value" ? input.text : null;
   if (input.op === "key" && input.combo === "escape" && target.role === "menu") {
     return { kind: "routine", reason: "Close an open menu." };
   }
@@ -73,9 +104,9 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
     TERMINAL_APP.test(app) ||
     [target, ...context.ancestors].some((node) => TERMINAL_PANE.test(node.name ?? ""));
   const editorSurface = isEditorSurface(snapshot, target);
-  if (input.op === "type" && hasControlCharacters(input.text)) {
+  if (text !== null && hasControlCharacters(text)) {
     const multilineField = !terminal && (target.role === "textarea" || editorSurface);
-    if (!multilineField || hasControlCharacters(input.text.replaceAll("\n", ""))) {
+    if (!multilineField || hasControlCharacters(text.replaceAll("\n", ""))) {
       return {
         kind: "user-step",
         reason:
@@ -86,7 +117,7 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   if (
     terminal &&
     target.role !== "search" &&
-    (input.op === "type" || input.op === "key" || !isTextEntry(target))
+    (text !== null || input.op === "key" || !isTextEntry(target))
   ) {
     return {
       kind: "always-ask",
@@ -96,6 +127,14 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   if (input.op === "right_click") {
     return { kind: "routine", reason: "Open a context menu; choosing from it is assessed next." };
   }
+  if (input.op === "set_value") {
+    // Where a table cell takes no value directly, Hush types it and presses Return.
+    const cell = snapshot.nodes.find((node) => node.i === target.parent)?.role === "table";
+    const committing = cell ? assessSubmission(context) : null;
+    if (committing && committing.kind !== "routine") return committing;
+    return assessReplacing(context, snapshot);
+  }
+  if (input.op === "paste") return assessTyping(context);
   if (input.op === "type") {
     if (editorSurface) return unclear("This editing area doesn’t show its text to Kestrel.");
     return input.text.includes("\n") ? assessMultiline(context) : assessTyping(context);
@@ -115,6 +154,18 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
     return assessActivation({ ...context, target: { ...target, name: label } });
   }
   return assessActivation(context);
+}
+
+/** Stands for an input at a position. Never sent: only its kind is judged. */
+function itemInput(op: Parameters<AssessItem>[0]): ActInput {
+  const target = { id: "", expect: { role: "", name: "", ctx: "" } };
+  if (op === "type") return { op, text: "", ...target };
+  if (op === "return") return { op: "key", combo: "return", repeat: 1, ...target };
+  return { op: "click_point", count: op === "double_click" ? 2 : 1, ...target };
+}
+
+export function isPointInput(input: ActInput): input is PointInput {
+  return input.id === null && POINT_OPS.includes(input.op);
 }
 
 /** Chrome's suggestions show only then, and a page cannot give the address bar focus itself. */
@@ -145,6 +196,16 @@ function assessTyping(context: LocalContext): Assessment {
     kind: "routine",
     reason: "Edit an ordinary field; the app may observe or autosave typing.",
   };
+}
+
+/** Replacing loses what the field held, unless it was empty or only a search. */
+function assessReplacing(context: LocalContext, snapshot: WindowSnapshot): Assessment {
+  const typing = assessTyping(context);
+  const { target } = context;
+  if (typing.kind !== "routine" || target.role === "search") return typing;
+  if (ADDRESS_BAR.test(target.name ?? "")) return typing;
+  if (fieldText(snapshot, target).text.trim() === "") return typing;
+  return { kind: "change", effect: "replace", reason: "The field already holds text." };
 }
 
 /** The helper types a line break as Return, so it carries the same risk as pressing it. */

@@ -4,8 +4,6 @@
  * source of every `expect`). It assesses input, applies permissions, and never resends it.
  */
 
-import { randomUUID } from "node:crypto";
-
 import type { ActionResult, ActionRunner, ToolCall } from "../agent/models.js";
 import { wrapScreen } from "../agent/prompt.js";
 import type { Parsed } from "../agent/tools.js";
@@ -13,41 +11,53 @@ import {
   HelperError,
   type ActInput,
   type ActResult,
+  type WindowPicture,
   type WindowSnapshot,
 } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
-import { diffSnapshots, openedBy, renderChanges } from "../observation/diff.js";
+import { diffSnapshots, renderChanges } from "../observation/diff.js";
 import { renderSnapshot } from "../observation/render.js";
 import { assess } from "../policy/assess.js";
-import { isTextEntry, webAncestor } from "../policy/context.js";
 import { decide } from "../policy/decide.js";
 import type { PermissionMode, RunPermissions } from "../policy/models.js";
 import { traceAsker } from "../trace/instrument.js";
 import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
-import { parseAction, type InputAction } from "./action.js";
+import { isPointAction, parseAction, type Action, type InputAction } from "./action.js";
 import { bindApproval, changedParts, type BoundPart } from "./approval-binding.js";
 import { approvalRequest } from "./approval.js";
+import { runRecording, runScript, type DirectDeps } from "./direct.js";
+import {
+  clickMark,
+  describeEffect,
+  movesCaret,
+  settlingOf,
+  typedInto,
+  writtenText,
+} from "./effects.js";
 import { prepareInput } from "./input.js";
+import { pictureRegion, takePicture, waitForWindow } from "./look.js";
 import { DISABLED, prepareMenu, renderMenus } from "./menus.js";
 import type { AskUser, Target } from "./models.js";
+import { observeOutcome } from "./outcome.js";
+import { pause } from "./pause.js";
+import { isPlacing, recordPlace } from "./placing.js";
+import { preparePoint } from "./pointing.js";
 import {
   changesText,
   dispatchActivity,
   expectText,
   receipt,
-  scrollText,
+  targetKey,
   windowText,
 } from "./report.js";
-import { contentMoved, observeOutcome, type Settling } from "./outcome.js";
-import { pause } from "./pause.js";
+import { forgetHelperState, newRunState, type RunState } from "./run-state.js";
+import { TargetWindow } from "./target-window.js";
 
 export type { Approval, ApprovalRequest, AskUser, Target } from "./models.js";
 
 /** Waits before looking again at a menu item that is disabled. */
 const MENU_WAITS_MS = [150, 300];
-/** Smaller windows are helpers like the Writing Tools bubble, not something a command opened. */
-const MIN_WINDOW_POINTS = 100;
 
 /** What changed under an approval, for the model. */
 const PART_WORDS: Record<BoundPart, string> = {
@@ -66,8 +76,8 @@ export type RunnerDeps = {
   ask: AskUser;
   mode?: PermissionMode;
   permissions?: RunPermissions;
-  /** Texts typed so far in this run, shared by its windows; tells old drafts from new text. */
-  typed?: string[];
+  /** Shared by the run's windows. Whoever creates it must call `finishRun` with it. */
+  run?: RunState;
   /** Desktop selections namespace model-visible IDs; the helper still receives native IDs. */
   referencePrefix?: string;
   /** Real execution boundaries, never inferred from animation or model prose. */
@@ -77,6 +87,10 @@ export type RunnerDeps = {
   isPaused?: () => boolean;
 };
 
+const PLACE_OPS = { aside: "lane", back: "unlane", user: "hand_over" } as const;
+
+type Evidence = { planned: WindowSnapshot; latest: WindowSnapshot; current: WindowSnapshot };
+
 /** Whether the user was asked, or why nothing may be sent. */
 type Permission = Parsed<boolean> | { ok: false; paused: true };
 
@@ -85,12 +99,21 @@ export class HelperRunner implements ActionRunner {
   private planned: WindowSnapshot | null = null;
   /** The window as the model last saw it, so a refusal can report only what is new. */
   private shown: WindowSnapshot | null = null;
+  /** The newest picture of this window: positions the model gives refer to it. */
+  private picture: WindowPicture | null = null;
   private readonly permissions: RunPermissions;
-  private readonly typed: string[];
+  private readonly state: RunState;
+  private readonly window: TargetWindow;
 
   constructor(private readonly deps: RunnerDeps) {
     this.permissions = deps.permissions ?? { allowChanges: new Set() };
-    this.typed = deps.typed ?? [];
+    this.state = deps.run ?? newRunState();
+    this.window = new TargetWindow(
+      deps.helper,
+      deps.target,
+      deps.referencePrefix ?? "",
+      deps.trace,
+    );
   }
 
   get windowTitle(): string | null {
@@ -121,9 +144,26 @@ export class HelperRunner implements ActionRunner {
     if (!parsed.ok) return refused(`error: ${parsed.message}`);
     signal.throwIfAborted();
     const action = parsed.value;
-    if (action.tool === "read") return this.read();
-    if (action.tool === "menus") return this.listMenus(action.menu);
+    switch (action.tool) {
+      case "read":
+        return this.read();
+      case "menus":
+        return this.listMenus(action.menu);
+      case "see":
+        return this.see(action.id, signal);
+      case "wait":
+        return this.wait(action, signal);
+      case "script":
+        return runScript(action, this.directDeps(signal));
+      case "record":
+        return runRecording(action, this.directDeps(signal));
+      default:
+        return this.act(action, signal);
+    }
+  }
 
+  /** One input: checked against a fresh read, approved if needed, sent once, then observed. */
+  private async act(action: InputAction, signal: AbortSignal): Promise<ActionResult> {
     const planned = this.planned;
     if (planned === null) throw new Error("run() before initialContext()");
     const latest = this.latest ?? planned;
@@ -158,57 +198,48 @@ export class HelperRunner implements ActionRunner {
       signal.throwIfAborted();
       if (!again.ok) return refused(`refused: ${again.message} Nothing was sent.`);
     }
-    const windows = input.op === "menu" ? await this.windowIds() : null;
+    // Moving a window aside can open another one for the agent instead (Hush's lane).
+    const opensWindows = input.op === "menu" || input.op === "lane";
+    const windows = opensWindows ? await this.window.siblings() : null;
     signal.throwIfAborted();
     if (this.deps.isPaused?.()) return PAUSED;
     const node = current.nodes.find((item) => item.id !== null && item.id === input.id) ?? null;
     this.deps.onProgress?.({ stage: "dispatch", activity: dispatchActivity(action, node) });
     signal.throwIfAborted();
-    const dispatchStarted = performance.now();
-    this.deps.trace?.({
-      type: "input.dispatch",
-      data: {
-        op: input.op,
-        id: input.id,
-        pid: this.deps.target.pid,
-        window: this.deps.target.window,
-      },
-    });
-    const result = await this.deps.helper.act({
-      pid: this.deps.target.pid,
-      window: this.deps.target.window,
-      session: planned.session,
-      nonce: randomUUID(),
-      input: nativeInput(input, this.deps.referencePrefix ?? ""),
-    });
-    this.deps.trace?.({
-      type: "input.receipt",
-      data: {
-        ms: Math.round(performance.now() - dispatchStarted),
-        kind: result.kind,
-        ...(result.kind === "rejected" ? { reason: result.reason } : {}),
-        ...(result.kind === "sent"
-          ? { performed: result.performed, afterRead: result.after !== null }
-          : {}),
-      },
-      content:
-        result.kind === "rejected" ? { reason: result.reason, message: result.message } : undefined,
-    });
-    if (input.op === "type" && result.kind !== "rejected") this.typed.push(input.text);
+    const result = await this.send(input, planned.session);
     const outcome = await this.interpret(action, {
       input,
       result,
       waitedForUser: permission.value,
       signal,
     });
-    return windows === null ? outcome : this.withNewWindow(outcome, windows);
+    return windows === null ? outcome : this.withNewWindow(outcome, input, windows);
+  }
+
+  /** Sends the input and records what the run has to remember about it. */
+  private async send(input: ActInput, session: string): Promise<ActResult> {
+    const started = performance.now();
+    const result = await this.window.send(input, session);
+    if (result.kind === "rejected") return result;
+    const text = writtenText(input);
+    if (text !== null) this.state.typed.push(text);
+    const { recording } = this.state;
+    if (recording?.window === this.deps.target.window && this.latest) {
+      const mark = clickMark(input, this.latest, Math.round(started - recording.started));
+      if (mark) recording.marks.push(mark);
+    }
+    return result;
   }
 
   private async prepare(
     action: InputAction,
-    evidence: { planned: WindowSnapshot; latest: WindowSnapshot; current: WindowSnapshot },
+    evidence: Evidence,
     signal: AbortSignal,
   ): Promise<Parsed<ActInput>> {
+    if (isPointAction(action)) return preparePoint(action, this.picture, evidence.current);
+    if (action.tool === "place_window") {
+      return { ok: true, value: { op: PLACE_OPS[action.where], id: null } };
+    }
     if (action.tool !== "menu") return prepareInput(action, evidence);
     try {
       const look = async (): Promise<Parsed<ActInput>> =>
@@ -243,28 +274,99 @@ export class HelperRunner implements ActionRunner {
     }
   }
 
-  /** The app's windows, or null when they cannot be listed; only used as extra evidence. */
-  private async windowIds(): Promise<Set<number> | null> {
-    try {
-      const windows = await this.deps.helper.windows(this.deps.target.pid);
-      const shown = windows.filter(({ frame }) => Math.min(frame.w, frame.h) >= MIN_WINDOW_POINTS);
-      return new Set(shown.map(({ id }) => id));
-    } catch (error) {
-      if (!(error instanceof HelperError)) throw error;
-      return null;
-    }
-  }
-
-  /** A menu command often opens another window, which this window's own changes cannot show. */
-  private async withNewWindow(result: ActionResult, before: Set<number>): Promise<ActionResult> {
+  /** Another window opened, which this window's own changes cannot show. */
+  private async withNewWindow(
+    result: ActionResult,
+    input: ActInput,
+    before: Set<number>,
+  ): Promise<ActionResult> {
     if (result.kind !== "sent" || result.delivery !== "delivered") return result;
-    const now = await this.windowIds();
-    if (now === null || ![...now].some((id) => !before.has(id))) return result;
+    const now = await this.window.siblings();
+    const added = [...(now ?? [])].filter((id) => !before.has(id));
+    const session = this.latest?.session;
+    if (added.length === 0 || session === undefined) return result;
+    let note = "The app opened a new window. Your tools still act on the earlier one.";
+    if (input.op === "lane") {
+      // Left there, it would stay out of the user's reach after the run.
+      for (const id of added) {
+        this.state.aside.set(id, { pid: this.deps.target.pid, session });
+      }
+      note =
+        "The app opened a separate window for you off the user's screen. Your tools still act on the earlier one: select the new window to work there.";
+    }
     return {
       ...result,
       effect: "changed",
       opened: "a new window",
-      text: `${result.text}\nThe app opened a new window. Your tools still act on the earlier one.`,
+      text: `${result.text}\n${note}`,
+    };
+  }
+
+  /** The window text is read first, so the model knows both as of the same moment. */
+  private async see(id: string | null, signal: AbortSignal): Promise<ActionResult> {
+    try {
+      const current = await this.readWindow();
+      signal.throwIfAborted();
+      const region = id === null ? null : pictureRegion(current, id);
+      if (id !== null && region === null) {
+        return refused(
+          `refused: ${id} is not in view, so there is nothing to take a picture of. Use show first. ${this.newSinceShown(current)}`,
+        );
+      }
+      this.deps.onProgress?.({ stage: "reading", activity: { kind: "seeing" } });
+      const taken = await takePicture(this.deps.helper, this.deps.target, region);
+      const news = this.newSinceShown(current);
+      if (!taken.ok) return refused(`error: ${taken.message} ${news}`);
+      this.picture = taken.value.picture;
+      const { result } = taken.value;
+      return { ...result, text: `${result.text}\n${news}` };
+    } catch (error) {
+      if (!(error instanceof HelperError) || error.failure.source !== "helper") throw error;
+      return refused(`error: the window could not be read: ${error.message}`);
+    }
+  }
+
+  private async wait(
+    action: Extract<Action, { tool: "wait" }>,
+    signal: AbortSignal,
+  ): Promise<ActionResult> {
+    this.deps.onProgress?.({ stage: "reading", activity: { kind: "waiting" } });
+    try {
+      const ended = await waitForWindow(action, {
+        before: this.shown ?? (await this.capture("fresh")),
+        read: () => this.capture("fresh"),
+        isPaused: () => this.deps.isPaused?.() ?? false,
+        signal,
+      });
+      if (ended === "paused") {
+        return { kind: "paused", text: "stopped waiting: the user paused the run." };
+      }
+      const wanted = action.text === null ? "a change" : JSON.stringify(action.text);
+      const met = action.gone ? `${wanted} is gone.` : `${wanted} showed.`;
+      const missed = `${String(action.seconds)} seconds passed without ${action.gone ? `${wanted} going away` : wanted}.`;
+      return {
+        kind: "observed",
+        text: `${ended === "met" ? met : missed} ${this.latest ? this.newSinceShown(this.latest) : ""}`,
+      };
+    } catch (error) {
+      if (!(error instanceof HelperError) || error.failure.source !== "helper") throw error;
+      return refused(`error: the window could not be read: ${error.message}`);
+    }
+  }
+
+  private directDeps(signal: AbortSignal): DirectDeps {
+    return {
+      helper: this.deps.helper,
+      target: this.deps.target,
+      windowTitle: this.windowTitle ?? "",
+      ask: traceAsker(this.deps.ask, this.deps.trace),
+      run: this.state,
+      isPaused: () => this.deps.isPaused?.() ?? false,
+      onDispatch: (activity) => {
+        this.deps.onProgress?.({ stage: "dispatch", activity });
+      },
+      restartHelper: () => this.restartHelper(),
+      signal,
     };
   }
 
@@ -303,12 +405,13 @@ export class HelperRunner implements ActionRunner {
     const node = snapshot.nodes.find((item) => item.id === input.id) ?? null;
     const request = approvalRequest({
       action,
+      input,
       node,
       snapshot,
       app,
       assessment,
       canAllowApp: decision.canAllowApp,
-      typed: this.typed,
+      typed: this.state.typed,
     });
     const binding = bindApproval(snapshot, input);
     const answer = await traceAsker(this.deps.ask, this.deps.trace)(request, signal);
@@ -348,70 +451,51 @@ export class HelperRunner implements ActionRunner {
     delivery: { input: ActInput; result: ActResult; waitedForUser: boolean; signal: AbortSignal },
   ): Promise<ActionResult> {
     const { input, result, waitedForUser, signal } = delivery;
-    const target =
-      action.tool === "key"
-        ? null
-        : action.tool === "menu"
-          ? `menu ${action.path.join(" > ")}`
-          : action.id;
     if (result.kind === "rejected") return this.rejected(result);
 
-    const sent = { kind: "sent", target, opened: null, waitedForUser } as const;
+    const sent = { kind: "sent", target: targetKey(action), opened: null, waitedForUser } as const;
+    const before = this.latest;
+    const after = result.kind === "sent" ? result.after : null;
+    const place =
+      isPlacing(input) && before ? recordPlace(this.state, input, before, result) : null;
     if (result.kind === "uncertain") {
       const restart = result.transport ? await this.restartHelper() : "";
-      const text = `${receipt(action)} may or may not have happened (${result.message}). Do not repeat it: call read to see the window.${restart}`;
+      const text = `${receipt(action)} may or may not have happened. Do not repeat it: call read to see the window.${restart}\n${wrapScreen(result.message)}`;
       return { ...sent, text, delivery: "uncertain", effect: "unknown" };
     }
 
-    const before = this.latest;
-    if (result.after === null || before === null) {
+    if (after === null || before === null) {
       const why = result.afterError ?? "no earlier read";
       const text = `${receipt(action)} (${result.performed}), but the window could not be read afterwards (${why}). Call read to see it.`;
       return { ...sent, text, delivery: "delivered", effect: "unknown" };
     }
-    this.latest = this.scopedSnapshot(result.after);
+    this.latest = after;
+    if (place) {
+      this.shown = after;
+      const changes = diffSnapshots(before, after);
+      const text = `${receipt(action)}: ${place.text} ${changesText(changes, after)}`;
+      const effect = place.moved || changes.length > 0 ? "changed" : "none";
+      return { ...sent, text, delivery: "delivered", effect };
+    }
     const caret = movesCaret(input, before);
-    const { after, changes, textShown, moved } = await observeOutcome({
+    const outcome = await observeOutcome({
       before,
-      first: this.latest,
-      typed: input.op === "type" && input.id !== null ? { id: input.id, text: input.text } : null,
+      first: after,
+      typed: typedInto(input),
       scrolled: input.op === "scroll" ? input : null,
       settling: settlingOf(input, before),
       caret,
       read: () => this.readAgain(),
       signal,
     });
+    const { changes, textShown, moved } = outcome;
     this.deps.trace?.({
       type: "input.observed",
       data: { changes: changes.length, textShown, caret, moved },
       content: { changes: renderChanges(changes) },
     });
-    this.shown = after;
-    const done = `${receipt(action)} (${result.performed}).`;
-    if (textShown === false) {
-      const text = `${done} The field does not show the typed text, so it may not have arrived. Do not type it again before checking with read. ${changesText(changes, after)}`;
-      return { ...sent, text, delivery: "delivered", effect: "unknown", opened: openedBy(changes) };
-    }
-    const quiet = caret && changes.length === 0;
-    const selectsOnly = input.op === "click_point" && input.count === 1 && changes.length === 0;
-    if (moved !== null) {
-      const what = moved ? "The content moved." : "Nothing moved: it may be at its end already.";
-      const effect = moved || changes.length > 0 ? "changed" : "none";
-      const text = `${done} ${what} ${scrollText(changes, before, after)}`;
-      return { ...sent, text, delivery: "delivered", effect, opened: openedBy(changes) };
-    }
-    const note = quiet
-      ? " That is normal: the caret is not visible here. Carry on."
-      : selectsOnly
-        ? " Do not click it again: if you meant to open it, use double_click."
-        : input.op === "menu" && changes.length === 0
-          ? " Some commands, such as Copy, never show anything."
-          : "";
-    const what =
-      input.op === "show" ? scrollText(changes, before, after) : changesText(changes, after);
-    const text = `${done} ${what}${note}`;
-    const effect = changes.length > 0 ? "changed" : "none";
-    return { ...sent, text, delivery: "delivered", effect, quiet, opened: openedBy(changes) };
+    this.shown = outcome.after;
+    return describeEffect({ action, input, result, before, outcome, caret, waitedForUser });
   }
 
   /** Nothing was sent. A stale target comes with a fresh read, so the model can replan at once. */
@@ -421,8 +505,14 @@ export class HelperRunner implements ActionRunner {
         "refused: the helper was restarted, so IDs from earlier reads no longer work. Call read. Nothing was sent.",
       );
     }
+    if (result.reason === "picture_changed" || result.reason === "guard") {
+      return refused(
+        `refused: ${result.message}. Positions in your last picture no longer hold: call see again.`,
+      );
+    }
     if (result.reason !== "changed" && result.reason !== "retired") {
-      return refused(`refused: ${result.reason}: ${result.message}. Nothing was sent.`);
+      // The helper's own words can name a window or a control.
+      return refused(`refused: ${result.reason}. Nothing was sent.\n${wrapScreen(result.message)}`);
     }
     const why =
       result.reason === "changed"
@@ -468,60 +558,22 @@ export class HelperRunner implements ActionRunner {
 
   private async readWindow(): Promise<WindowSnapshot> {
     this.deps.onProgress?.({ stage: "reading", activity: { kind: "reading" } });
-    return this.captureRead("fresh");
+    return this.capture("fresh");
   }
 
   /** A further look at an input already delivered: a failed read must not hide that it was sent. */
   private async readAgain(): Promise<WindowSnapshot | null> {
     try {
-      return await this.captureRead("settle");
+      return await this.capture("settle");
     } catch (error) {
       if (!(error instanceof HelperError)) throw error;
       return null;
     }
   }
 
-  private async captureRead(purpose: "fresh" | "settle"): Promise<WindowSnapshot> {
-    const { pid, window } = this.deps.target;
-    const started = performance.now();
-    this.deps.trace?.({ type: "read.start", data: { purpose, pid, window } });
-    try {
-      const snapshot = this.scopedSnapshot(await this.deps.helper.read(pid, window));
-      this.latest = snapshot;
-      this.deps.trace?.({
-        type: "read.end",
-        data: {
-          purpose,
-          ms: Math.round(performance.now() - started),
-          nodes: snapshot.nodes.length,
-        },
-        content: { screen: renderSnapshot(snapshot) },
-      });
-      return snapshot;
-    } catch (error) {
-      this.deps.trace?.({
-        type: "read.error",
-        data: { purpose, ms: Math.round(performance.now() - started) },
-      });
-      throw error;
-    }
-  }
-
-  private scopedSnapshot(snapshot: WindowSnapshot): WindowSnapshot {
-    const { pid, window } = this.deps.target;
-    if (snapshot.pid !== pid || snapshot.window !== window) {
-      throw new Error("The helper returned a different target window.");
-    }
-    const prefix = this.deps.referencePrefix;
-    if (!prefix) return snapshot;
-    return {
-      ...snapshot,
-      nodes: snapshot.nodes.map((node) => ({
-        ...node,
-        id: node.id === null ? null : `${prefix}${node.id}`,
-      })),
-      retired: snapshot.retired.map((id) => `${prefix}${id}`),
-    };
+  private async capture(purpose: "fresh" | "settle"): Promise<WindowSnapshot> {
+    this.latest = await this.window.read(purpose);
+    return this.latest;
   }
 
   private get permissionKey(): string {
@@ -530,13 +582,15 @@ export class HelperRunner implements ActionRunner {
 
   /** After an act timed out the helper's state is unknown; a new process starts clean. */
   private async restartHelper(): Promise<string> {
+    this.picture = null;
+    const lost = forgetHelperState(this.state) ? " The recording was lost." : "";
     try {
       await this.deps.helper.restart();
       this.permissions.allowChanges.clear();
-      return " The helper was restarted, so IDs from earlier reads no longer work until you call read.";
+      return ` The helper was restarted, so IDs from earlier reads no longer work until you call read.${lost}`;
     } catch (error) {
       if (!(error instanceof Error)) throw error;
-      return ` The helper could not be restarted (${error.message}); further actions will fail.`;
+      return ` The helper could not be restarted (${error.message}); further actions will fail.${lost}`;
     }
   }
 }
@@ -545,45 +599,6 @@ const PAUSED: ActionResult = {
   kind: "paused",
   text: "not sent: the user paused the run before this action. Nothing was sent.",
 };
-
-const SETTLE_MS = [100, 150, 250];
-/** Chrome reports where a scroll ended about 0.5 s after its first movement (2026-12-23). */
-const WEB_SCROLL_SETTLE_MS = [500, 300];
-
-/** How to tell that this input's visible effect has finished; see `observeOutcome`. */
-function settlingOf(input: ActInput, before: WindowSnapshot): Settling | null {
-  const target = before.nodes.find((node) => node.id !== null && node.id === input.id);
-  if (input.op === "scroll") {
-    const web = target && (target.role === "web" || webAncestor(before, target) !== null);
-    return {
-      waitsMs: web ? WEB_SCROLL_SETTLE_MS : SETTLE_MS,
-      done: (earlier, later) => !contentMoved(earlier, later, input),
-    };
-  }
-  if (target?.role === "menuitem") {
-    return {
-      waitsMs: SETTLE_MS,
-      done: (_, later) => !later.nodes.some((node) => node.id === target.id),
-    };
-  }
-  return ["click_point", "right_click", "show"].includes(input.op)
-    ? { waitsMs: SETTLE_MS, done: () => true }
-    : null;
-}
-
-/** Clicking into a text field, or a navigation key in one; Return is not navigation. */
-function movesCaret(input: ActInput, before: WindowSnapshot): boolean {
-  const target = before.nodes.find((node) => node.id === input.id);
-  if (!target || !isTextEntry(target)) return false;
-  if (input.op === "key") return input.combo !== "return";
-  return input.op === "press" || input.op === "click" || input.op === "click_point";
-}
-
-function nativeInput(input: ActInput, prefix: string): ActInput {
-  if (input.id === null || prefix === "") return input;
-  if (!input.id.startsWith(prefix)) throw new Error("The action has a different window reference.");
-  return { ...input, id: input.id.slice(prefix.length) };
-}
 
 function refused(text: string): ActionResult {
   return { kind: "refused", text };

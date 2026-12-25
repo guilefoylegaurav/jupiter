@@ -20,6 +20,7 @@ import { DEFAULT_GEMINI_MODEL, geminiClient } from "./model/gemini.js";
 import { renderSnapshot } from "./observation/render.js";
 import { startOverlay } from "./overlay/window.js";
 import { parsePermissionMode } from "./policy/decide.js";
+import { finishRun, newRunState } from "./runner/run-state.js";
 import { HelperRunner, type Target } from "./runner/runner.js";
 import { printEnd, printEvent, printResultText, terminalAsker } from "./terminal.js";
 import { errorText, traceModel, traceRunner } from "./trace/instrument.js";
@@ -94,6 +95,7 @@ async function runAgent(
   console.log(`task: ${task}\napp: ${target.app} · model: ${model}`);
   const started = performance.now();
   const mode = parsePermissionMode(process.env.KESTREL_APPROVAL_MODE);
+  const state = newRunState();
   try {
     trace = await RunTrace.open({ model, mode, request: task });
     const record = trace?.record;
@@ -102,6 +104,7 @@ async function runAgent(
       target,
       ask: terminalAsker(onInterrupt),
       mode,
+      run: state,
       ...(record ? { trace: record } : {}),
     });
     const end = await runTask(task, {
@@ -125,6 +128,7 @@ async function runAgent(
     });
     throw error;
   } finally {
+    for (const note of await finishRun(helper, state)) console.log(note);
     process.off("SIGINT", onInterrupt);
     await trace?.close();
   }

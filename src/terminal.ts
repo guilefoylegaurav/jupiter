@@ -3,7 +3,13 @@
 import { createInterface } from "node:readline/promises";
 
 import type { ActionResult, LoopEvent, TaskEnd } from "./agent/models.js";
-import type { Approval, ApprovalRequest, ApprovalStep, AskUser } from "./runner/models.js";
+import type {
+  Approval,
+  ApprovalControl,
+  ApprovalRequest,
+  ApprovalStep,
+  AskUser,
+} from "./runner/models.js";
 
 /**
  * Asks on stdin. While a question is open the terminal is in raw mode, so Ctrl-C reaches
@@ -32,42 +38,70 @@ export function terminalAsker(onInterrupt: () => void): AskUser {
 }
 
 function question(request: ApprovalRequest): string {
-  const action = stepText(request.step);
+  const { step } = request;
+  const literal = stepLines(step)
+    .map((line) => `\n    ${quote(line)}`)
+    .join("");
   const where = request.where.length > 0 ? `\n  Near: ${request.where.map(quote).join(", ")}` : "";
+  const label = step.kind === "replace" ? "In the field now, will be lost" : "Text";
   const contents = request.contents
     .map(({ text, clipped, typedThisRun }) => {
       const origin = typedThisRun ? "" : " (not all typed by Kestrel in this run)";
-      return `\n  Text: ${quote(text)}${clipped ? "…" : ""}${origin}`;
+      return `\n  ${label}: ${quote(text)}${clipped ? "… (only the start is shown)" : ""}${origin}`;
     })
     .join("");
+  const hidden =
+    step.kind === "replace" && contents === "" ? `\n  ${label}: Kestrel can’t show it here` : "";
   const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
-  return `${action} in ${quote(request.app)} — ${quote(request.window)}?\n  ${request.reason}${contents}${where}${once}\n `;
+  return `${stepText(step)} in ${quote(request.app)} — ${quote(request.window)}?${literal}\n  ${request.reason}${contents}${hidden}${where}${once}\n `;
+}
+
+/** The lines of a script or timeline, all of which the user is approving. */
+function stepLines(step: ApprovalStep): string[] {
+  if (step.kind === "script") return step.source.split("\n");
+  return step.kind === "timeline" ? step.events : [];
 }
 
 function stepText(step: ApprovalStep): string {
-  if (step.kind === "menu") return `Choose menu ${step.path.map(quote).join(" > ")}`;
-  const control = step.control
-    ? ` ${step.control.role}${step.control.label === null ? "" : ` ${quote(step.control.label)}`}`
-    : "";
   switch (step.kind) {
     case "click":
-      return `Click${control}`;
+      return `Click ${controlText(step.control)}`;
     case "double_click":
-      return `Double-click${control}`;
+      return `Double-click ${controlText(step.control)}`;
     case "right_click":
-      return `Right-click${control}`;
+      return `Right-click ${controlText(step.control)}`;
+    case "select":
+      return `Select ${controlText(step.control)}`;
+    case "replace": {
+      const text = step.text === "" ? "nothing, leaving it empty," : quote(step.text);
+      return `Replace all text in ${controlText(step.control)} with ${text}`;
+    }
+    case "drag":
+      return `Drag from ${controlText(step.from)} to ${controlText(step.to)}`;
+    case "timeline":
+      return `Play the ${String(step.events.length)} key and pointer event(s) below`;
+    case "script":
+      return `Run the ${quote(step.language)} script below while working`;
+    case "record":
+      return "Record a video of this window";
+    case "menu":
+      return `Choose menu ${step.path.map(quote).join(" > ")}`;
     case "type":
-      return `Type ${quote(step.text)}${control ? ` into${control}` : ""}`;
+      return `Type ${quote(step.text)}${step.control ? ` into ${controlText(step.control)}` : ""}`;
     case "key": {
       const times = step.repeat > 1 ? ` ×${String(step.repeat)}` : "";
-      return `Press ${quote(step.key)}${times}${control ? ` on${control}` : ""}`;
+      return `Press ${quote(step.key)}${times}${step.control ? ` on ${controlText(step.control)}` : ""}`;
     }
   }
 }
 
+function controlText({ role, label }: ApprovalControl): string {
+  return label === null ? role : `${role} ${quote(label)}`;
+}
+
 /** Escape terminal controls and invisible direction overrides, without altering delivered text. */
 function quote(value: string): string {
-  return JSON.stringify(value).replace(/[\p{Cf}\u2028\u2029]/gu, (char) => {
+  return JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (char) => {
     const code = char.codePointAt(0);
     if (code === undefined) throw new Error("Expected an approval-display character.");
     return `\\u{${code.toString(16)}}`;

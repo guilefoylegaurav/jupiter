@@ -6,9 +6,14 @@ import {
   type ActRequest,
   type ActResult,
   type AppInfo,
+  type Frame,
   type HelperFailure,
   type MenuEntry,
+  type RecordingMark,
+  type ScriptLanguage,
+  type ScriptResult,
   type WindowInfo,
+  type WindowPicture,
   type WindowSnapshot,
 } from "./models.js";
 import {
@@ -17,7 +22,10 @@ import {
   parseActReply,
   parseApps,
   parseMenus,
+  parsePicture,
   parsePing,
+  parseRecording,
+  parseScriptReply,
   parseSnapshot,
   parseWindows,
   type Reply,
@@ -30,11 +38,19 @@ const TIMEOUT_MS = {
   read: 20_000,
   /** Validation read + perform + settle (up to 3 s) + the read afterwards. */
   act: 25_000,
+  /** The same, plus the longest timeline Kestrel sends (20 s). */
+  timeline: 45_000,
+  /** Long enough for the user to answer macOS's own question about controlling the app. */
+  script: 60_000,
+  /** Writes the whole video. */
+  recordStop: 120_000,
   quit: 1_000,
 } as const;
 
-/** How long to wait for the process to exit before escalating the signal. */
+/** A stuck helper gets this long after "quit" before SIGTERM. */
 const EXIT_GRACE_MS = 1_000;
+/** Giving windows back to the user's screen takes up to 3 s each; a killed helper leaves them. */
+const RELEASE_GRACE_MS = 10_000;
 
 type TransportKind = Extract<HelperFailure, { source: "transport" }>["kind"];
 
@@ -94,16 +110,18 @@ export class HelperProcess {
   async stop(): Promise<void> {
     const child = this.child;
     if (!child) return;
+    let grace = EXIT_GRACE_MS;
     try {
       await this.request({ cmd: "quit" }, TIMEOUT_MS.quit);
+      grace = RELEASE_GRACE_MS;
     } catch (error) {
       // Escalation below handles a helper that did not acknowledge quit.
       console.warn(`helper did not acknowledge quit: ${describe(error)}`);
     }
-    if (!(await waitForExit(child, EXIT_GRACE_MS))) {
+    if (!(await waitForExit(child, grace))) {
       // SIGTERM lets the helper release Hush's off-screen window lane.
       child.kill("SIGTERM");
-      if (!(await waitForExit(child, EXIT_GRACE_MS))) child.kill("SIGKILL");
+      if (!(await waitForExit(child, RELEASE_GRACE_MS))) child.kill("SIGKILL");
     }
     if (this.child === child) this.child = null;
   }
@@ -147,7 +165,8 @@ export class HelperProcess {
     const body = { cmd: "act", ...where, ...fields, observe: true };
     let reply: Reply;
     try {
-      reply = await this.exchange(body, TIMEOUT_MS.act);
+      const timeout = input.op === "timeline" ? TIMEOUT_MS.timeline : TIMEOUT_MS.act;
+      reply = await this.exchange(body, timeout);
     } catch (error) {
       if (!(error instanceof HelperError)) throw error;
       const { kind, message } = error.failure;
@@ -157,6 +176,39 @@ export class HelperProcess {
       return { kind: "uncertain", message, transport: true };
     }
     return parseActReply(reply);
+  }
+
+  /** A picture of the window, or of the part of it given in window points. */
+  async see(pid: number, window: number, region: Frame | null): Promise<WindowPicture> {
+    const part = region ? { region: [region.x, region.y, region.w, region.h] } : {};
+    return parsePicture(await this.request({ cmd: "see", pid, window, ...part }, TIMEOUT_MS.read));
+  }
+
+  /** Runs a script once. The caller must have the user's approval for this exact source. */
+  async script(language: ScriptLanguage, source: string, nonce: string): Promise<ScriptResult> {
+    try {
+      const body = { cmd: "script", language, source, nonce };
+      return parseScriptReply(await this.exchange(body, TIMEOUT_MS.script));
+    } catch (error) {
+      if (!(error instanceof HelperError)) throw error;
+      const { kind, message } = error.failure;
+      if (kind === "not_running") return { kind: "refused", message };
+      return { kind: "uncertain", message, transport: true };
+    }
+  }
+
+  async recordStart(pid: number, window: number): Promise<number> {
+    return parseRecording(
+      await this.request({ cmd: "record_start", pid, window }, TIMEOUT_MS.list),
+    );
+  }
+
+  /** Writes the video to `out`, a new file. */
+  async recordStop(recording: number, out: string, marks: RecordingMark[]): Promise<void> {
+    await this.request(
+      { cmd: "record_stop", recording, out, marks, label: "Kestrel" },
+      TIMEOUT_MS.recordStop,
+    );
   }
 
   /** A request whose `ok: false` reply is an error. */

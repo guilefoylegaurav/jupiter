@@ -7,8 +7,11 @@ import type {
   ApprovalStep,
 } from "../ui/models.js";
 
-/** Invisible format and direction characters could disguise displayed text. */
-const INVISIBLE = /[\p{Cf}\u2028\u2029]/gu;
+/**
+ * Invisible format, direction and control characters could disguise displayed text: a lone
+ * carriage return ends an AppleScript comment without showing a new line.
+ */
+const INVISIBLE = /(?![\n\t]|\r\n)[\p{Cf}\p{Cc}\u2028\u2029]/gu;
 
 /** Makes invisible characters visible, like ⟨U+202E⟩, for display only. */
 export function visible(text: string): string {
@@ -78,6 +81,22 @@ export function activityText(activity: Activity): string {
       return activity.control === null
         ? "Right-clicking"
         : `Right-clicking ${quoted(activity.control)}`;
+    case "hovering":
+      return activity.control === null ? "Pointing" : `Pointing at ${quoted(activity.control)}`;
+    case "selecting":
+      return activity.control === null ? "Selecting" : `Selecting ${quoted(activity.control)}`;
+    case "dragging":
+      return "Dragging";
+    case "playing":
+      return "Playing keys and pointer input";
+    case "moving-window":
+      return "Moving the window";
+    case "seeing":
+      return "Taking a picture";
+    case "waiting":
+      return "Waiting for the window";
+    case "scripting":
+      return "Running a script";
     case "scrolling":
       return "Scrolling";
     case "reading-menus":
@@ -114,15 +133,42 @@ function controlName(control: ApprovalControl): string {
   return control.label === null ? `this ${control.role}` : quoted(control.label);
 }
 
+const SCRIPT_NAMES = new Map([
+  ["applescript", "AppleScript"],
+  ["javascript", "JavaScript"],
+]);
+
 /** A question built from the step, like `Click “Save”?` or `Press Return in “Message”?`. */
 export function approvalHeading(step: ApprovalStep): string {
-  if (step.kind === "click") return `Click ${controlName(step.control)}?`;
-  if (step.kind === "double_click") return `Double-click ${controlName(step.control)}?`;
-  if (step.kind === "right_click") return `Right-click ${controlName(step.control)}?`;
-  if (step.kind === "menu") return `Choose ${quoted(step.path.join(" › "))}?`;
-  if (step.kind === "type") {
-    return step.control ? `Type into ${controlName(step.control)}?` : "Type this text?";
+  switch (step.kind) {
+    case "click":
+      return `Click ${controlName(step.control)}?`;
+    case "double_click":
+      return `Double-click ${controlName(step.control)}?`;
+    case "right_click":
+      return `Right-click ${controlName(step.control)}?`;
+    case "select":
+      return `Select ${controlName(step.control)}?`;
+    case "replace":
+      return `Replace the text in ${controlName(step.control)}?`;
+    case "drag":
+      return `Drag from ${controlName(step.from)} to ${controlName(step.to)}?`;
+    case "timeline":
+      return "Play these keys and pointer events?";
+    case "script":
+      return `Run this ${SCRIPT_NAMES.get(step.language) ?? `${visible(step.language)} script`}?`;
+    case "record":
+      return "Record a video of this window?";
+    case "menu":
+      return `Choose ${quoted(step.path.join(" › "))}?`;
+    case "type":
+      return step.control ? `Type into ${controlName(step.control)}?` : "Type this text?";
+    case "key":
+      return keyHeading(step);
   }
+}
+
+function keyHeading(step: Extract<ApprovalStep, { kind: "key" }>): string {
   const times = step.repeat > 1 ? ` ${String(step.repeat)} times` : "";
   const where = step.control
     ? ` ${TEXT_ROLES.has(step.control.role) ? "in" : "on"} ${controlName(step.control)}`
@@ -130,12 +176,34 @@ export function approvalHeading(step: ApprovalStep): string {
   return `Press ${keyName(step.key)}${times}${where}?`;
 }
 
-/** A warning about text the user might not expect to send; null when there is none. */
-export function contentNote(content: ApprovalContent): string | null {
-  const notes = [
-    content.typedThisRun ? "" : "Kestrel didn’t type all of this in this run. Check it first.",
-    content.clipped ? "The app shows Kestrel only the start of this text." : "",
-  ].filter(Boolean);
+/** How much there is to read, so a long script or timeline cannot look complete too early. */
+export function lengthNote(step: ApprovalStep): string | null {
+  if (step.kind === "script") return counted(step.source.split("\n").length, "line");
+  if (step.kind === "timeline") {
+    return `${counted(step.events.length, "event")}, each starting with its time in milliseconds`;
+  }
+  return null;
+}
+
+function counted(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** A warning about text the user might not expect to send or lose; null when there is none. */
+export function contentNote(content: ApprovalContent, step: ApprovalStep): string | null {
+  const [origin, clipped] =
+    step.kind === "replace"
+      ? [
+          "Kestrel didn’t type all of this in this run.",
+          "The app shows Kestrel only the start of this text, but all of it will be lost.",
+        ]
+      : [
+          "Kestrel didn’t type all of this in this run. Check it first.",
+          "The app shows Kestrel only the start of this text.",
+        ];
+  const notes = [content.typedThisRun ? "" : origin, content.clipped ? clipped : ""].filter(
+    Boolean,
+  );
   return notes.length > 0 ? notes.join(" ") : null;
 }
 
@@ -148,6 +216,8 @@ export function concernText(request: ApprovalRequest): string {
       return "Looks like this deletes something.";
     case "upload":
       return "Looks like this uploads a file.";
+    case "replace":
+      return "The text there now will be lost.";
     case "security":
       return `${request.reason} This always needs your approval.`;
     case "unclear":
