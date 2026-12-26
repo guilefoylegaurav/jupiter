@@ -14,7 +14,7 @@ import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
 import { openApp, type OpenedApp } from "./opener.js";
-import { raiseWindow } from "./raise.js";
+import { WindowStage } from "./stage.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
 import { DESKTOP_TOOLS, isDesktopTool, parseDesktopAction } from "./tools.js";
 
@@ -36,13 +36,14 @@ type Selection = {
   target: DesktopWindow;
   runner: HelperRunner;
   generation: number;
-  /** Brought to the front once, before its first input; the user may then switch away. */
+  /** Brought to the front once, before its first use; the user may then switch away. */
   raised: boolean;
 };
 
 /**
  * Reading a candidate window stays in the background; acting in it brings it forward. So does
- * listing menus: apps in the background report most of their menu items as disabled.
+ * listing menus: apps in the background report most of their menu items as disabled. Pictures and
+ * recordings do too, because going full screen afterwards would change what they show.
  */
 const FRONT_TOOLS = new Set([
   "click",
@@ -64,6 +65,9 @@ const FRONT_TOOLS = new Set([
   "scroll_at",
   "drag",
   "timeline",
+  "see",
+  "script",
+  "record",
 ]);
 
 /** One run's inventory references, selected window, and per-app allowance state. */
@@ -76,8 +80,11 @@ export class DesktopRunner implements ActionRunner {
   private readonly permissions: RunPermissions = { allowChanges: new Set() };
   /** Shared by every window of the run, and put back by `finish`. */
   private readonly state = newRunState();
+  private readonly stage: WindowStage;
 
-  constructor(private readonly options: Options) {}
+  constructor(private readonly options: Options) {
+    this.stage = new WindowStage(options.trace);
+  }
 
   get target(): DesktopWindow | null {
     const active = this.active;
@@ -134,20 +141,14 @@ export class DesktopRunner implements ActionRunner {
       await validateApplication(this.options.helper, active.target, signal);
       // Raising a window that was moved aside would bring it back in the user's way.
       const aside = this.state.aside.has(active.target.window);
-      if (FRONT_TOOLS.has(call.name) && !active.raised && !aside) {
-        active.raised = true;
-        const raised = await raiseWindow(active.target, signal);
-        this.options.trace?.({
-          type: "window.raise",
-          data: { pid: active.target.pid, window: active.target.window, raised },
-        });
-        if (!raised) {
-          console.warn("the target window could not be brought to the front");
-        }
-        // The helper delivers input differently to the app in front, so it must see the change.
-        await validateApplication(this.options.helper, active.target, signal);
-      }
-      const result = await active.runner.run(call, signal);
+      const note =
+        FRONT_TOOLS.has(call.name) && !active.raised && !aside
+          ? await this.bringForward(active, signal)
+          : null;
+      if (call.name === "place_window") await this.stage.release(active.target.window);
+      const run = await active.runner.run(call, signal);
+      // Last, because the loop names an action by the first line of its result.
+      const result = note === null ? run : { ...run, text: `${run.text}\n${note}` };
       if (result.kind !== "sent" && result.kind !== "observed") return result;
       return { ...result, scope: windowScope(active.target) };
     } catch (error) {
@@ -164,7 +165,24 @@ export class DesktopRunner implements ActionRunner {
 
   /** Call once however the run ended; returns what the user should know, failures included. */
   async finish(): Promise<string[]> {
-    return finishRun(this.options.helper, this.state);
+    const notes = await finishRun(this.options.helper, this.state);
+    return [...notes, ...(await this.stage.finish())];
+  }
+
+  /** Returns what the model should know about it, if anything. */
+  private async bringForward(active: Selection, signal: AbortSignal): Promise<string | null> {
+    this.progress("selecting", { kind: "switching", app: active.target.app });
+    active.raised = true;
+    const raised = await this.stage.show(active.target, signal);
+    // The helper delivers input differently to the app in front, so it must see the change.
+    await validateApplication(this.options.helper, active.target, signal);
+    if (!raised.front) {
+      return `Kestrel could not bring this window to the front (${raised.reason}); it works on it in the background.`;
+    }
+    if (raised.fullScreen !== "entered") return null;
+    // Read before the input, so its own effect is not mixed up with the resize.
+    const news = await active.runner.refresh(signal);
+    return `Kestrel made this window full screen before this call. What that alone changed: ${news}`;
   }
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {
@@ -238,9 +256,9 @@ export class DesktopRunner implements ActionRunner {
   }
 
   /**
-   * Opening leaves the selection alone: it stays bound to a window whose identity is validated
-   * before every input. No replyGeneration bump is needed, because the loop ends the reply after
-   * any non-sent result, so nothing planned before the open runs after it.
+   * Selects the app's window when it shows just one; otherwise the selection is left alone, bound
+   * to a window whose identity is validated before every input. The loop ends the reply after any
+   * non-sent result, so nothing planned before the open runs after it.
    */
   private async open(name: string, signal: AbortSignal): Promise<ActionResult> {
     const visible = [...this.candidates.values()].find(
@@ -286,6 +304,14 @@ export class DesktopRunner implements ActionRunner {
         return { kind: "context", launch: "delivered", text: uncertain };
       }
       const inventory = await this.desktop(signal);
+      const selected = await this.selectOnly(app.pid, signal);
+      if (selected !== null) {
+        return {
+          kind: "context",
+          launch: "delivered",
+          text: `${opened} ${selected}\nCall desktop if you need another window.`,
+        };
+      }
       return {
         kind: "context",
         launch: "delivered",
@@ -299,6 +325,26 @@ export class DesktopRunner implements ActionRunner {
         launch: "delivered",
         text: `${opened} The desktop inventory could not be refreshed (${error.failure.kind}); call desktop.`,
       };
+    }
+  }
+
+  /** Null when the app shows several windows, or its window is still changing as it starts. */
+  private async selectOnly(pid: number, signal: AbortSignal): Promise<string | null> {
+    const refs = [...this.candidates].filter(
+      ([, window]) => window.pid === pid && !window.minimized,
+    );
+    const only = refs.length === 1 ? refs[0] : undefined;
+    if (!only) return null;
+    try {
+      const result = await this.select(only[0], signal);
+      return result.kind === "observed" ? result.text : null;
+    } catch (error) {
+      signal.throwIfAborted();
+      const changed =
+        error instanceof TargetChangedError ||
+        (error instanceof HelperError && error.failure.source === "helper");
+      if (!changed) throw error;
+      return null;
     }
   }
 

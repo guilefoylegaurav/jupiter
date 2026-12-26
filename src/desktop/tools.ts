@@ -27,7 +27,7 @@ export const DESKTOP_TOOLS: ToolSpec[] = [
   {
     name: "open_app",
     description:
-      "Open an installed app by name, or bring back a running app that has no visible window. Use only when no suitable running window is in the inventory. It does not read the app: select its window from the returned inventory next.",
+      "Open an installed app by name, or bring back a running app that has no visible window. Use only when no suitable running window is in the inventory. If the app shows one window, that window is selected and read for you; otherwise select one from the returned inventory.",
     parameters: {
       type: "object",
       properties: {
