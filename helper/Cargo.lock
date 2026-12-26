@@ -169,6 +169,8 @@ dependencies = [
  "hush-macos",
  "jpeg-decoder",
  "libc",
+ "objc2-application-services",
+ "objc2-core-foundation",
  "serde",
  "serde_json",
 ]

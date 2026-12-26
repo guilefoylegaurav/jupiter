@@ -20,6 +20,9 @@
 //!   for pixel-read text, `role` word, `name`, `value`, `frame`, `states`,
 //!   `actions`, `parent` index, `new`, `dup`, `sig`, `ctx`), `retired[]`, `stats`.
 //!   A read is *delivered*: its signatures become each ID's planned signature.
+//!   The `read` command requests app-wide accessibility for every app family;
+//!   `act` validation never enables flags or polls for accessibility readiness.
+//!   `accessibility` reports flag write/readback results, not content completeness.
 //! - `{"cmd":"act","pid":N,"window":W,"session":S,"id":"e12"?,"op":..,
 //!   "expect":{"role","name","ctx"}?,"nonce":..,"guard_title":..?,"observe":bool,
 //!   "settle":bool?}` → `{"ok":true,"performed",..,"after"?,"after_error"?}` or
@@ -57,6 +60,7 @@
 //! - Validation cannot catch a change that the accessibility tree has not yet
 //!   reported (a lag of under 20 ms was measured in Chrome).
 
+mod accessibility;
 mod picture;
 mod pointer;
 mod registry;
@@ -93,6 +97,7 @@ const SCROLL_GAP: Duration = Duration::from_millis(120);
 
 struct Helper {
     platform: MacPlatform,
+    accessibility: accessibility::Accessibility,
     session: String,
     apps: HashMap<u32, AppInfo>,
     windows: HashMap<(u32, u64), WindowInfo>,
@@ -233,6 +238,7 @@ impl Helper {
         );
         Ok(Helper {
             platform,
+            accessibility: accessibility::Accessibility::default(),
             session,
             apps: HashMap::new(),
             windows: HashMap::new(),
@@ -257,6 +263,7 @@ impl Helper {
             .collect();
         // A process that vanished takes its IDs with it.
         let alive: HashSet<u32> = self.apps.keys().copied().collect();
+        self.accessibility.retain(&alive);
         self.regs.retain(|(p, _), _| alive.contains(p));
         self.windows.retain(|(p, _), _| alive.contains(p));
         self.pictures.retain(|(p, _), _| alive.contains(p));
@@ -301,23 +308,43 @@ impl Helper {
             .ok_or_else(|| err("not_found", "the app has no windows"))
     }
 
+    /// Activation and settling belong to explicit content reads, never pre-dispatch
+    /// validation. Poll only AX, then let the final full read add pixel text once.
+    fn content_read(
+        &mut self,
+        pid: u32,
+        win: &WindowInfo,
+    ) -> Res<(Nodes, Vec<String>, WindowInfo)> {
+        let app = self.app(pid)?;
+        let requested = self.accessibility.request(pid).map_err(hush_err)?;
+        if requested || !self.regs.contains_key(&(pid, win.id)) {
+            let deadline = Instant::now() + accessibility::CONTENT_WAIT;
+            loop {
+                match self.platform.read_native(&app, win) {
+                    Ok(snap) => {
+                        if !self.accessibility.needs_content(pid, &snap.nodes)
+                            || Instant::now() >= deadline
+                        {
+                            break;
+                        }
+                        std::thread::sleep(accessibility::CONTENT_POLL);
+                    }
+                    Err(Error::Permission(message)) => {
+                        return Err(hush_err(Error::Permission(message)));
+                    }
+                    // The full read below remains authoritative and retains its stale-window
+                    // retry and pixel fallback. An optional native poll must not discard it.
+                    Err(_) => break,
+                }
+            }
+        }
+        self.raw_read(pid, win)
+    }
+
     /// One platform read, converted: `Handle::Ax` becomes an `Element`,
     /// `Handle::Seen` (pixels) becomes `None` and never gets an ID.
     fn raw_read(&mut self, pid: u32, win: &WindowInfo) -> Res<(Nodes, Vec<String>, WindowInfo)> {
-        let app = self.app(pid)?;
-        let mut snap = match self.platform.read(&app, win) {
-            Ok(s) => s,
-            Err(Error::Stale(_) | Error::NotFound(_)) => {
-                // The window list may be old; refresh once and try again.
-                let list = self.list_windows(pid)?;
-                let w = list
-                    .into_iter()
-                    .find(|w| w.id == win.id)
-                    .ok_or_else(|| err("stale", format!("window {} is gone", win.id)))?;
-                self.platform.read(&app, &w).map_err(hush_err)?
-            }
-            Err(e) => return Err(hush_err(e)),
-        };
+        let mut snap = self.platform_read(pid, win)?;
         let nodes: Nodes = std::mem::take(&mut snap.nodes)
             .into_iter()
             .map(|n| Node {
@@ -338,13 +365,30 @@ impl Helper {
         Ok((nodes, snap.menus, snap.window))
     }
 
+    fn platform_read(&mut self, pid: u32, win: &WindowInfo) -> Res<hush_core::Snapshot<Handle>> {
+        let app = self.app(pid)?;
+        match self.platform.read(&app, win) {
+            Ok(s) => Ok(s),
+            Err(Error::Stale(_) | Error::NotFound(_)) => {
+                // The window list may be old; refresh once and try again.
+                let list = self.list_windows(pid)?;
+                let w = list
+                    .into_iter()
+                    .find(|w| w.id == win.id)
+                    .ok_or_else(|| err("stale", format!("window {} is gone", win.id)))?;
+                self.platform.read(&app, &w).map_err(hush_err)
+            }
+            Err(e) => Err(hush_err(e)),
+        }
+    }
+
     fn read_cmd(&mut self, req: &Value) -> Res<Value> {
         let pid = u(req, "pid")? as u32;
         let win = self.window(pid, req)?;
         let deliver = req.get("deliver").and_then(Value::as_bool).unwrap_or(true);
         let compact = req.get("compact").and_then(Value::as_bool).unwrap_or(false);
         let t0 = Instant::now();
-        let (nodes, menus, info) = self.raw_read(pid, &win)?;
+        let (nodes, menus, info) = self.content_read(pid, &win)?;
         let read_ms = ms(t0);
         let t1 = Instant::now();
         let reg = self.regs.entry((pid, win.id)).or_default();
@@ -371,6 +415,7 @@ impl Helper {
             "frame": [info.frame.x, info.frame.y, info.frame.w, info.frame.h],
             "epoch": epoch,
             "menus": menus,
+            "accessibility": self.accessibility.report(pid),
             "nodes": rendered,
             "retired": obs.retired_ids.iter().map(|i| format!("e{i}")).collect::<Vec<_>>(),
             "stats": {

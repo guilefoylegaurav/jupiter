@@ -15,6 +15,9 @@ hush-macos = { git = "https://github.com/OgnjenAdzic28/hush", rev = "0ca5662721a
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
+# Reuse the macOS bindings already used and locked by hush-macos.
+objc2-application-services = "0.3.2"
+objc2-core-foundation = "0.3.2"
 # Compares what the window shows now with the picture an input was planned on (picture.rs).
 jpeg-decoder = { version = "0.3", default-features = false }
 
