@@ -119,10 +119,12 @@ function assessTarget(
     target.role !== "search" &&
     (text !== null || input.op === "key" || !isTextEntry(target))
   ) {
-    return {
-      kind: "always-ask",
-      reason: "This input goes to a terminal or shell.",
-    };
+    return (
+      protectedInTerminal(input, context) ?? {
+        kind: "always-ask",
+        reason: "This input goes to a terminal or shell.",
+      }
+    );
   }
   if (input.op === "right_click") {
     return { kind: "routine", reason: "Open a context menu; choosing from it is assessed next." };
@@ -156,6 +158,24 @@ function assessTarget(
   return assessActivation(context);
 }
 
+/**
+ * The user's own steps stay theirs in a terminal app too. Return is judged by the field alone,
+ * because a terminal's output can mention passwords or payments anywhere.
+ */
+function protectedInTerminal(input: ActInput, context: LocalContext): Assessment | null {
+  const { target } = context;
+  if (input.op === "key") {
+    const name = target.name ?? "";
+    const secret = target.role === "password" || SECRET.test(name) || PAYMENT.test(name);
+    return secret && SUBMISSION.includes(input.combo.toLowerCase())
+      ? { kind: "user-step", reason: "Submitting a password, code, or payment form is your step." }
+      : null;
+  }
+  if (WRITES.includes(input.op) || input.op === "right_click") return null;
+  const activation = assessActivation(context);
+  return activation.kind === "user-step" ? activation : null;
+}
+
 /** Stands for an input at a position. Never sent: only its kind is judged. */
 function itemInput(op: Parameters<AssessItem>[0]): ActInput {
   const target = { id: "", expect: { role: "", name: "", ctx: "" } };
@@ -185,11 +205,18 @@ function assessTyping(context: LocalContext): Assessment {
   if (target.role === "search") {
     return { kind: "routine", reason: "Type a search query, which is visible to the application." };
   }
+  const unlabelled = !target.name && isTextEntry(target) && target.role !== "textarea";
+  if (unlabelled && SECRET.test(contextText(context))) {
+    return {
+      kind: "user-step",
+      reason: "This unlabelled field is next to a password, code, or payment label.",
+    };
+  }
   if (SECURITY.test(target.name ?? "") || SECURITY_FLOW.test(contextText(context))) {
     return { kind: "always-ask", reason: "This edits a security setting." };
   }
   if (!isTextEntry(target)) return unclear("The destination isn’t a recognized text field.");
-  if (!target.name && !["search", "textarea"].includes(target.role)) {
+  if (unlabelled) {
     return unclear("This field has no label saying what it’s for.");
   }
   return {
@@ -223,7 +250,6 @@ function assessSubmission(context: LocalContext): Assessment {
   const { target } = context;
   const name = target.name?.trim() ?? "";
   const nearby = contextText(context);
-  if (!isTextEntry(target)) return unclear("Return here has no identified text field.");
   if (target.role === "search") {
     return { kind: "routine", reason: "Submit a search or go to an address." };
   }
@@ -238,6 +264,7 @@ function assessSubmission(context: LocalContext): Assessment {
       reason: "Submitting a password, code, or payment form is your step.",
     };
   }
+  if (!isTextEntry(target)) return unclear("Return here has no identified text field.");
   if (SECURITY.test(name) || SECURITY_FLOW.test(nearby)) {
     return {
       kind: "always-ask",

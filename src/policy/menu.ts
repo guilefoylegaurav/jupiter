@@ -1,4 +1,4 @@
-/** Assesses a menu bar item by its titles. Anything not recognised as harmless asks. */
+/** Assesses a menu bar item by its titles. In Ask mode, anything not recognised as harmless asks. */
 import type { WindowSnapshot } from "../helper/models.js";
 import type { Assessment } from "./models.js";
 import {

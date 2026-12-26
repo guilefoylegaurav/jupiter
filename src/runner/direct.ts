@@ -5,10 +5,11 @@ import type { ActionResult } from "../agent/models.js";
 import { wrapScreen } from "../agent/prompt.js";
 import { HelperError } from "../helper/models.js";
 import type { HelperProcess } from "../helper/process.js";
-import { refusedScript } from "../policy/script.js";
+import type { PermissionMode } from "../policy/models.js";
+import { picksByPosition, refusedScript } from "../policy/script.js";
 import type { Activity } from "../ui/models.js";
 import type { Action } from "./action.js";
-import type { ApprovalStep, AskUser, Target } from "./models.js";
+import type { ApprovalRequest, ApprovalStep, AskUser, Target } from "./models.js";
 import { recordingPath, stopRecording, type RunState } from "./run-state.js";
 
 /** Enough for a result; a whole mailbox would only fill the model's context. */
@@ -18,6 +19,7 @@ export type DirectDeps = {
   helper: HelperProcess;
   target: Target;
   windowTitle: string;
+  mode: PermissionMode;
   ask: AskUser;
   run: RunState;
   isPaused: () => boolean;
@@ -37,6 +39,11 @@ export async function runScript(
       `Kestrel does not run this script because ${why}. Do not rewrite it to get around this; use the window or hand the step to the user.`,
     );
   }
+  if (picksByPosition(action.source, action.language)) {
+    return refused(
+      'This script picks a document or window by position (such as "front document" or "document 1"), which may be a different file of the user\'s. Name it instead, as in document "Budget", or for a new one keep the reference: set d to make new document, then tell d.',
+    );
+  }
   const { language, source } = action;
   const blocked = await askOnce(
     { kind: "script", language, source },
@@ -52,7 +59,7 @@ export async function runScript(
     target: null,
     effect: "unknown",
     opened: null,
-    waitedForUser: true,
+    waitedForUser: deps.mode === "ask",
   } as const;
   if (result.kind === "uncertain") {
     const restart = result.transport ? await deps.restartHelper() : "";
@@ -113,25 +120,23 @@ export async function runRecording(
   }
 }
 
-/** Null when the user said yes to exactly this, once. */
+/** Null when this may run: the user said yes to exactly this, once, or Auto mode never asks. */
 async function askOnce(
   step: ApprovalStep,
   reason: string,
   deps: DirectDeps,
 ): Promise<ActionResult | null> {
-  const answer = await deps.ask(
-    {
-      step,
-      app: deps.target.app,
-      window: deps.windowTitle,
-      concern: "security",
-      reason,
-      where: [],
-      contents: [],
-      oneTimeOnly: true,
-    },
-    deps.signal,
-  );
+  const request: ApprovalRequest = {
+    step,
+    app: deps.target.app,
+    window: deps.windowTitle,
+    concern: "security",
+    reason,
+    where: [],
+    contents: [],
+    oneTimeOnly: true,
+  };
+  const answer = deps.mode === "auto" ? "yes" : await deps.ask(request, deps.signal);
   deps.signal.throwIfAborted();
   if (answer === "steered" || deps.isPaused()) {
     return {

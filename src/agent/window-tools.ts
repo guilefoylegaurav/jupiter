@@ -46,7 +46,7 @@ function spec(
 export const WINDOW_TOOLS: ToolSpec[] = [
   spec(
     "set_value",
-    "Replace everything in a text field with new text. Use type to add to a field instead. The user is asked first when the field already holds text.",
+    "Replace everything in a text field with new text. Use type to add to a field instead. The user may be asked first when the field already holds text.",
     { id: ITEM_ID, text: { type: "string", description: "The field's whole new text" } },
   ),
   spec(
@@ -97,12 +97,12 @@ export const WINDOW_TOOLS: ToolSpec[] = [
   ),
   spec(
     "drag",
-    "Drag from one position to another in the latest see picture: reorder, resize, move a slider. The user is asked first. Many web pages ignore it, so prefer a button, menu or field that does the same.",
+    "Drag from one position to another in the latest see picture: reorder, resize, move a slider. The user may be asked first. Many web pages ignore it, so prefer a button, menu or field that does the same.",
     { from: POINT, to: POINT },
   ),
   spec(
     "timeline",
-    "Play keys and pointer events on an exact schedule, for holds, games and drawing. One event per line, MS VERB ARGS, with MS from the start: `0 down a`, `400 up a`, `0 tap space 80`, `500 down X,Y`, `520 move X,Y`, `900 up X,Y`, `0 stroke DURATION X,Y X,Y X,Y` (a curve: start, control, end), `0 keys INTERVAL a b c`. X,Y are positions in the latest see picture, 0 to 1000. At most 20 seconds. The user is asked first. Not for ordinary typing or shortcuts.",
+    "Play keys and pointer events on an exact schedule, for holds, games and drawing. One event per line, MS VERB ARGS, with MS from the start: `0 down a`, `400 up a`, `0 tap space 80`, `500 down X,Y`, `520 move X,Y`, `900 up X,Y`, `0 stroke DURATION X,Y X,Y X,Y` (a curve: start, control, end), `0 keys INTERVAL a b c`. X,Y are positions in the latest see picture, 0 to 1000. At most 20 seconds. The user may be asked first. Not for ordinary typing or shortcuts.",
     { events: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200 } },
   ),
   spec(
@@ -127,7 +127,7 @@ export const WINDOW_TOOLS: ToolSpec[] = [
   ),
   spec(
     "script",
-    "Run AppleScript or JavaScript for Automation against an app's scripting dictionary and get its result as text. A last resort, for data or commands the window cannot offer. The user reads the whole script and is asked every time, so keep it short and plain. It must not run shell commands or simulate input.",
+    "Run AppleScript or JavaScript for Automation against an app's scripting dictionary and get its result as text. A last resort, for data or commands the window cannot offer. The user may be asked first, so keep it short and plain. Refer to documents and windows by name; ones picked by position, such as front document, are refused. It must not run shell commands or simulate input.",
     {
       language: { type: "string", enum: ["applescript", "javascript"] },
       source: { type: "string" },

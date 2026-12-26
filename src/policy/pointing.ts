@@ -22,6 +22,8 @@ const CONTROLS = new Set([
 ]);
 const EVENT_POINT = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/;
 const PRESSES_RETURN = /(?:^|[\s+])(?:return|enter)(?:\s|$)/iu;
+const PRESSES_CONTROL = /(?:^|[\s+])(?:return|enter|space)(?:\s|$)/iu;
+const PRESSES_TAB = /(?:^|[\s+])tab(?:\s|$)/iu;
 
 /** What the ordinary rules say about an input to one listed item. */
 export type AssessItem = (
@@ -68,12 +70,20 @@ export function assessPointing(
     }),
   );
   if (input.op === "timeline") {
-    const focused = snapshot.nodes.filter(
-      (node) => !node.dup && node.states.includes("focused") && isTextEntry(node),
+    // Keys go to the focused item, but a press can focus another and Tab can reach any.
+    const tabs = input.events.some((line) => PRESSES_TAB.test(line));
+    const reachable = snapshot.nodes.filter(
+      (node) => !node.dup && (tabs || node.states.includes("focused")),
     );
-    found.push(...focused.map((node) => assessItem("type", node)));
+    const pressed = pointsOf(input).flatMap(([x, y]) => pressable(snapshot, x, y));
+    const fields = [...reachable, ...pressed].filter(isTextEntry);
+    found.push(...fields.map((node) => assessItem("type", node)));
+    if (input.events.some((line) => PRESSES_CONTROL.test(line))) {
+      const controls = reachable.filter((node) => CONTROLS.has(node.role));
+      found.push(...controls.map((node) => assessItem("click", node)));
+    }
     if (input.events.some((line) => PRESSES_RETURN.test(line))) {
-      found.push(...focused.map((node) => assessItem("return", node)));
+      found.push(...fields.map((node) => assessItem("return", node)));
     }
   }
   const userStep = found.find(({ kind }) => kind === "user-step");
@@ -89,7 +99,7 @@ export function assessPointing(
   }
   const strict =
     found.find(({ kind }) => kind === "always-ask") ?? found.find(({ kind }) => kind === "change");
-  // A recognised change could run unasked in Auto mode; at a bare position it still asks.
+  // A run allowance covers recognised changes, but never one at a bare position.
   if (strict) return { kind: "always-ask", reason: strict.reason };
   return {
     kind: "unclear",

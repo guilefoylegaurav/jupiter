@@ -5,7 +5,8 @@
  * Usage: npm start -- [AppName] [task...]
  * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
  * KESTREL_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
- * KESTREL_APPROVAL_MODE=auto permits detected changes; default ask permits routine input.
+ * KESTREL_APPROVAL_MODE=auto never asks; default ask permits routine input. Both leave
+ * passwords, payments and access grants to the user.
  */
 
 import { existsSync } from "node:fs";

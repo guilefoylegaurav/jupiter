@@ -13,17 +13,16 @@ export function decide(
   assessment: Assessment,
   policy: { mode: PermissionMode; allowChangesForRun: boolean },
 ): Decision {
+  if (assessment.kind === "user-step") return { kind: "handover" };
+  // Auto never asks: whatever is not the user's own step runs.
+  if (policy.mode === "auto") return { kind: "allow" };
   switch (assessment.kind) {
-    case "user-step":
-      return { kind: "handover" };
     case "always-ask":
     case "unclear":
       return { kind: "ask", canAllowApp: false };
     case "routine":
       return { kind: "allow" };
     case "change":
-      return policy.mode === "auto" || policy.allowChangesForRun
-        ? { kind: "allow" }
-        : { kind: "ask", canAllowApp: true };
+      return policy.allowChangesForRun ? { kind: "allow" } : { kind: "ask", canAllowApp: true };
   }
 }

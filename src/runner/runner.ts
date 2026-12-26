@@ -359,6 +359,7 @@ export class HelperRunner implements ActionRunner {
       helper: this.deps.helper,
       target: this.deps.target,
       windowTitle: this.windowTitle ?? "",
+      mode: this.deps.mode ?? "ask",
       ask: traceAsker(this.deps.ask, this.deps.trace),
       run: this.state,
       isPaused: () => this.deps.isPaused?.() ?? false,

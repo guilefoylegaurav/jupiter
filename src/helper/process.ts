@@ -184,7 +184,7 @@ export class HelperProcess {
     return parsePicture(await this.request({ cmd: "see", pid, window, ...part }, TIMEOUT_MS.read));
   }
 
-  /** Runs a script once. The caller must have the user's approval for this exact source. */
+  /** Runs a script once. The caller must have checked it, and in Ask mode have the user's approval for this source. */
   async script(language: ScriptLanguage, source: string, nonce: string): Promise<ScriptResult> {
     try {
       const body = { cmd: "script", language, source, nonce };
