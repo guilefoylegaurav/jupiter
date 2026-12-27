@@ -1,43 +1,32 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color-scheme: light dark;
+  /* White surfaces whatever the system theme: the user chose a light overlay. */
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --surface: #f6f7f5;
-  --surface-raised: #fcfdfb;
-  --field: #ecefeb;
-  --text: #222b27;
-  --secondary: #5d6962;
-  --muted: #5f6c63;
-  --line: #d9dfd9;
-  --ring: #87958c;
-  --accent: #216c58;
-  --accent-soft: #e0ede6;
-  --on-accent: #fbfdfb;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --field: #f5f5f7;
+  --text: #1d1d1f;
+  --secondary: #6e6e73;
+  --muted: #6e6e73;
+  --line: #d2d2d7;
+  --thumb: #c7c7cc;
+  --accent: #007aff;
+  --accent-hover: #0066d6;
+  --accent-active: #0058b9;
+  /* Small blue words on white: darker than the accent for legibility. */
+  --link: #0066d6;
+  --accent-soft: #e8f2ff;
+  --on-accent: #ffffff;
+  --on-accent-secondary: rgb(255 255 255 / 0.85);
+  --disabled: #e8e8ed;
+  --on-disabled: #8e8e93;
   --danger: #a23d35;
   --warning: #95612b;
-  --shadow: 0 12px 28px #263c2f1a, 0 2px 7px #263c2f0e;
+  --shadow: 0 12px 28px #0000001a, 0 2px 7px #0000000f;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface: #202724;
-    --surface-raised: #262e2a;
-    --field: #1a211e;
-    --text: #e4ebe5;
-    --secondary: #a5b4a9;
-    --muted: #95a49a;
-    --line: #39463e;
-    --ring: #65776a;
-    --accent: #a3d5bd;
-    --accent-soft: #2b4035;
-    --on-accent: #182c21;
-    --danger: #f4a39b;
-    --warning: #e0bb81;
-    --shadow: 0 12px 30px #0b130f4d, 0 2px 8px #0b130f33;
-  }
 }
 
 * {
@@ -140,8 +129,9 @@ h1 {
   border: 0;
   border-radius: inherit;
 }
+/* The bubble stays white; a thin blue ring inside its edge is the hover cue. */
 .orb-button:hover:not([aria-disabled="true"]) {
-  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 .orb-button[aria-disabled="true"] {
   cursor: grab;
@@ -154,7 +144,7 @@ h1 {
   pointer-events: none;
 }
 .context-ring circle {
-  stroke: var(--ring);
+  stroke: var(--accent);
   stroke-dasharray: 2 4;
 }
 .activity-arc {
@@ -179,9 +169,9 @@ h1 {
   padding: 6px 10px;
   font-size: 12px;
   line-height: 16px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--accent);
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
@@ -199,7 +189,7 @@ h1 {
 .acting-app {
   font-size: 10px;
   line-height: 14px;
-  color: var(--secondary);
+  color: var(--on-accent-secondary);
 }
 .acting-status.sr-only {
   width: 1px;
@@ -219,8 +209,8 @@ h1 {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 50%;
-  color: var(--text);
-  box-shadow: 0 3px 9px #1a33251a;
+  color: var(--accent);
+  box-shadow: 0 3px 9px #0000001a;
 }
 .at-left .orb-stop {
   right: auto;
@@ -252,11 +242,17 @@ h1 {
   left: 146px;
 }
 .listening-issue {
+  /* A white chip, so the error colour stays readable inside the blue pill. */
   display: block;
-  margin-top: 3px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 1px 6px;
   font-size: 10px;
   line-height: 14px;
   color: var(--danger);
+  background: var(--surface);
+  border-radius: 4px;
 }
 .heard-line {
   display: flex;
@@ -266,21 +262,21 @@ h1 {
   padding: 8px 12px;
   font-size: 12px;
   line-height: 16px;
-  color: var(--muted);
-  background: var(--field);
-  border: 1px solid var(--line);
+  color: var(--on-accent-secondary);
+  background: var(--accent);
+  border: 1px solid var(--accent);
   border-radius: 12px;
 }
 .heard-line .wave {
   flex-shrink: 0;
   height: 18px;
-  color: var(--accent);
+  color: var(--on-accent);
 }
 .heard-line > span:last-child {
   overflow-wrap: anywhere;
 }
 .heard-line.has-words {
-  color: var(--text);
+  color: var(--on-accent);
 }
 .question-message {
   font-size: 16px;
@@ -336,12 +332,11 @@ h1 {
   right: auto;
   left: 110px;
 }
-.orb-pause:hover:not(:disabled) {
-  color: var(--accent);
+.orb-stop:hover:not(:disabled) {
+  background: var(--accent-soft);
 }
 .orb-stop:not(.orb-pause):hover:not(:disabled) {
   color: var(--danger);
-  background: var(--surface-raised);
 }
 
 .panel-content {
@@ -479,12 +474,17 @@ h1 {
 }
 .send-button:hover:not(:disabled),
 .primary-button:hover:not(:disabled) {
-  filter: brightness(0.94);
+  background: var(--accent-hover);
 }
-.send-button:disabled {
+.send-button:not(:disabled):active,
+.primary-button:not(:disabled):active {
+  background: var(--accent-active);
+}
+.send-button:disabled,
+.primary-button:disabled {
   opacity: 1;
-  background: var(--line);
-  color: var(--secondary);
+  background: var(--disabled);
+  color: var(--on-disabled);
 }
 .permission-note,
 .capture-status {
@@ -561,7 +561,7 @@ h1 {
 .context-bar {
   width: 64px;
   height: 4px;
-  border: 1px dashed var(--ring);
+  border: 1px dashed var(--accent);
   border-radius: 2px;
   background: var(--field);
 }
@@ -569,13 +569,13 @@ h1 {
   border: 0;
   background: none;
   padding: 4px;
-  color: var(--secondary);
+  color: var(--link);
   font-size: 11px;
   border-radius: 4px;
 }
-.text-button:hover {
-  color: var(--text);
-  background: var(--field);
+.text-button:hover:not(:disabled) {
+  color: var(--accent-active);
+  background: var(--accent-soft);
 }
 
 .decision,
@@ -644,7 +644,7 @@ h1 {
   width: 12px;
 }
 .decision-body::-webkit-scrollbar-thumb {
-  background: var(--ring);
+  background: var(--thumb);
   background-clip: padding-box;
   border: 0 solid transparent;
   border-left-width: 6px;
@@ -740,12 +740,20 @@ h1 {
   color: var(--on-accent);
 }
 .secondary-button {
-  border: 1px solid var(--line);
+  border: 1px solid var(--accent);
   background: var(--surface-raised);
-  color: var(--text);
+  color: var(--link);
 }
-.secondary-button:hover {
-  background: var(--field);
+.secondary-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+.secondary-button:not(:disabled):active {
+  color: var(--accent-active);
+}
+.secondary-button:disabled {
+  opacity: 1;
+  border-color: var(--line);
+  color: var(--on-disabled);
 }
 .allow-run {
   display: flex;
@@ -755,15 +763,15 @@ h1 {
   border: 0;
   background: none;
   border-radius: 6px;
-  color: var(--secondary);
+  color: var(--link);
   font-size: 11px;
   min-height: 32px;
   margin-top: 4px;
   flex-shrink: 0;
 }
-.allow-run:hover {
-  background: var(--field);
-  color: var(--text);
+.allow-run:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-active);
 }
 .decision-note {
   color: var(--muted);
