@@ -69,7 +69,7 @@ function neededItems(messages: readonly ModelMessage[]): (position: number) => b
   // The model has not seen the results of its last reply yet.
   const firstUnseen = messages.findLastIndex((message) => message.role === "assistant");
   // Later results often report only what changed since this one. Its whole message stays: a result
-  // can put what an action changed before an older whole window, read on going full screen.
+  // can put what an action changed before a whole window read in the same message.
   const windowMessage = items[lastOf("window")]?.messageIndex ?? Infinity;
   // Its references select windows.
   const inventory = lastOf("desktop");

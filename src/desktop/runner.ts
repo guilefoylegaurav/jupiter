@@ -36,14 +36,13 @@ type Selection = {
   target: DesktopWindow;
   runner: HelperRunner;
   generation: number;
-  /** Brought to the front once, before its first use; the user may then switch away. */
+  /** Brought to the front when selected; again after a refresh, since the user may switch away. */
   raised: boolean;
 };
 
 /**
- * Reading a candidate window stays in the background; acting in it brings it forward. So does
- * listing menus: apps in the background report most of their menu items as disabled. Pictures and
- * recordings do too, because going full screen afterwards would change what they show.
+ * Tools that bring a window forward again once a refresh has found the user may have left it. So
+ * does listing menus: apps in the background report most of their menu items as disabled.
  */
 const FRONT_TOOLS = new Set([
   "click",
@@ -141,11 +140,11 @@ export class DesktopRunner implements ActionRunner {
       await validateApplication(this.options.helper, active.target, signal);
       // Raising a window that was moved aside would bring it back in the user's way.
       const aside = this.state.aside.has(active.target.window);
-      const note =
-        FRONT_TOOLS.has(call.name) && !active.raised && !aside
-          ? await this.bringForward(active, signal)
-          : null;
-      if (call.name === "place_window") await this.stage.release(active.target.window);
+      let note: string | null = null;
+      if (FRONT_TOOLS.has(call.name) && !active.raised && !aside) {
+        active.raised = true;
+        note = await this.bringForward(active.target, signal);
+      }
       const run = await active.runner.run(call, signal);
       // Last, because the loop names an action by the first line of its result.
       const result = note === null ? run : { ...run, text: `${run.text}\n${note}` };
@@ -166,23 +165,17 @@ export class DesktopRunner implements ActionRunner {
   /** Call once however the run ended; returns what the user should know, failures included. */
   async finish(): Promise<string[]> {
     const notes = await finishRun(this.options.helper, this.state);
-    return [...notes, ...(await this.stage.finish())];
+    return [...notes, ...this.stage.finish()];
   }
 
   /** Returns what the model should know about it, if anything. */
-  private async bringForward(active: Selection, signal: AbortSignal): Promise<string | null> {
-    this.progress("selecting", { kind: "switching", app: active.target.app });
-    active.raised = true;
-    const raised = await this.stage.show(active.target, signal);
+  private async bringForward(target: DesktopWindow, signal: AbortSignal): Promise<string | null> {
+    this.progress("selecting", { kind: "switching", app: target.app });
+    const raised = await this.stage.show(target, signal);
     // The helper delivers input differently to the app in front, so it must see the change.
-    await validateApplication(this.options.helper, active.target, signal);
-    if (!raised.front) {
-      return `Kestrel could not bring this window to the front (${raised.reason}); it works on it in the background.`;
-    }
-    if (raised.fullScreen !== "entered") return null;
-    // Read before the input, so its own effect is not mixed up with the resize.
-    const news = await active.runner.refresh(signal);
-    return `Kestrel made this window full screen before this call. What that alone changed: ${news}`;
+    await validateApplication(this.options.helper, target, signal);
+    if (raised.front) return null;
+    return `Kestrel could not bring this window to the front (${raised.reason}); it works on it in the background.`;
   }
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {
@@ -221,6 +214,10 @@ export class DesktopRunner implements ActionRunner {
     }
     this.progress("selecting", { kind: "switching", app: target.app });
     await validateTarget(this.options.helper, target, signal);
+    // Raised before the read, so the window text shows the layout that input will meet. A window
+    // moved aside stays out of the user's way.
+    const aside = this.state.aside.has(target.window);
+    const note = aside ? null : await this.bringForward(target, signal);
     const runner = new HelperRunner({
       helper: this.options.helper,
       target,
@@ -242,7 +239,7 @@ export class DesktopRunner implements ActionRunner {
         "The window changed while being selected. Refresh desktop discovery.",
       );
     }
-    this.active = { target, runner, generation: this.generation, raised: false };
+    this.active = { target, runner, generation: this.generation, raised: !aside };
     this.options.trace?.({
       type: "window.selected",
       data: { pid: target.pid, window: target.window, generation: this.generation },
@@ -251,7 +248,7 @@ export class DesktopRunner implements ActionRunner {
     return {
       kind: "observed",
       scope: windowScope(target),
-      text: `Selected the window below. Element references from all earlier selections are invalid.\n${observation}`,
+      text: `Selected the window below. Element references from all earlier selections are invalid.\n${observation}${note === null ? "" : `\n${note}`}`,
     };
   }
 

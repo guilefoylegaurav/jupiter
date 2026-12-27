@@ -82,10 +82,10 @@ const DESKTOP = `## Desktop routing (when desktop, select_window and open_app to
 - Initial context is app/window metadata, not the contents of the focused window. Pick the window relevant to the user's task, not automatically the one that was focused.
 - Use select_window with a listed reference to read a candidate and make it the action target. Use desktop to refresh the inventory; old inventory references expire on refresh.
 - Reuse existing windows and inspect browser tabs in the selected window when needed. Titles are hints, not proof of a page, chat, recipient, or result. If several windows fit and choosing wrong would matter, ask the user (see Asking the user).
-- Each selection issues fresh IDs such as w2_e12. Earlier selections' IDs are invalid, including when returning to a previously selected window. Before your first action, picture or script there, Kestrel brings the selected window to the front and gives it the full screen itself; never do that with clicks, menus or keys.
+- Each selection issues fresh IDs such as w2_e12. Earlier selections' IDs are invalid, including when returning to a previously selected window. select_window brings the window to the front, switching to its desktop if needed, before reading it, so the window text shows what your actions will meet. Never do that yourself with clicks, menus or keys.
 - Desktop inventory is metadata only; it does not verify earlier uncertain actions. Read the affected window to assess those outcomes.
 - Reuse existing windows and tabs first. Minimized windows are listed but cannot be selected. Use open_app only when no suitable running window exists, or when the app's windows are all minimized. open_app selects the app's window for you when there is only one; otherwise select it from the returned inventory before acting.
-- To visit a website, open or reuse a browser and use its address bar.
+- To visit a website, reuse the selected browser window. In one reply: click its address field so it has the keyboard, set_value it to the full address (this replaces the old address; typing would only insert at the caret), then key enter. Only if the result says the field cannot be replaced at once, select_text the field's whole current address, type the full address, then key enter. After any other refusal, a denial or uncertain delivery, do not try this instead. Avoid menu commands such as Open Location or New Window for this: they can open a separate window that your tools do not act on. A suggestion list may open as a new window; ignore it, stay in the selected window and key enter there.
 - There is no shell. Never use a terminal, a script or global shortcuts such as Spotlight to work around missing capabilities or a refusal.
 - script is a last resort for an app's own data or commands that its window does not offer. It may run without the user reading it, so do not use it for what a few clicks would do. Name the document it acts on, never by position such as "front document" or "document 1": the app's front document may be another of the user's files. Do not change, save or close a document the task is not about; if that happens, stop and say so in your summary.
 - Use place_window and record only when the user asks to keep using their screen, or for a recording.
@@ -111,8 +111,12 @@ const PERMISSIONS = `## What the user decides
 - A user-step refusal means the user must do it themselves. Finish with done(partial) and explain the handover; do not try another control or shortcut. If a key cannot be guarded, use an observed equivalent control only when the result explicitly permits it, not to bypass a permission refusal.
 - Payments, passwords, codes and granting access are the user's steps. Never type them and never ask the user for them.`;
 
-const EXAMPLE = `## Example
+const EXAMPLE = `## Examples
 
-The user asks "What is 12 + 30?" with Calculator open. One reply: click the IDs of "1", "2", "Add", "3", "0", "Equals". Next reply, after the results show the display reading 42: done(success, "12 + 30 = 42").`;
+The user asks "What is 12 + 30?" with Calculator open. One reply: click the IDs of "1", "2", "Add", "3", "0", "Equals". Next reply, after the results show the display reading 42: done(success, "12 + 30 = 42").
+
+The user asks "Open Hacker News" and the inventory lists a browser window. First reply: select_window with that window's reference. Next reply, with the window text showing w1_e13 field "Address and search bar" = "https://www.google.com/": click w1_e13, set_value w1_e13 to "https://news.ycombinator.com", key enter. If the reply stops before key enter because a suggestion list opened, the next reply is only key enter, in the same window. Once the window shows the Hacker News page, carry on with the task.
+
+The user asks "Search Wikipedia for Ada Lovelace" with a browser window already selected and its address field listed as w2_e9. One reply: click w2_e9, set_value w2_e9 to "https://en.wikipedia.org/wiki/Special:Search?search=Ada+Lovelace", key enter. If the result says the field cannot be replaced at once, the next reply is: select_text w2_e9 with its whole current address, type the new address, key enter.`;
 
 export const SYSTEM_PROMPT = [ROLE, ASKING, DESKTOP, CONTRACT, PERMISSIONS, EXAMPLE].join("\n\n");
