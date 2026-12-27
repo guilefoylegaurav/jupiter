@@ -181,6 +181,7 @@ function approvalConcern(assessment: Assessment): ApprovalConcern {
     case "always-ask":
       return "security";
     case "unclear":
+    case "pointing":
       return "unclear";
     case "routine":
     case "user-step":

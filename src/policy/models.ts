@@ -19,6 +19,11 @@ export type Assessment =
       effect: "submit" | "delete" | "upload" | "replace";
       reason: string;
     }
+  /**
+   * Pointer input at a bare position where nothing listed is recognised, like a stroke on a
+   * canvas. Ask asks each time.
+   */
+  | { kind: "pointing"; reason: string }
   | { kind: "user-step" | "always-ask" | "unclear"; reason: string };
 
 export type Decision =

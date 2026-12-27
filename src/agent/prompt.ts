@@ -90,7 +90,7 @@ In a long run, old screen content leaves your history; your own calls stay. So w
 
 const DESKTOP = `## Desktop routing (when desktop, select_window and open_app tools are available)
 
-- Initial context is app/window metadata, not the contents of the focused window. Pick the window relevant to the user's task, not automatically the one that was focused.
+- Initial context is the app/window inventory and, when a window was in front as the user asked, that window already selected with its text and IDs. If it is the window the task needs, act in it in your first reply. Otherwise select the relevant window from the inventory: being in front does not make a window relevant.
 - Select only windows the user's task needs, such as the site, document or chat it names. Do not open other windows for guidance: a window about a similar task, such as an earlier run's notes or report, is not part of this task. A title that shares words with the task does not make a window relevant.
 - When a browser window is the one you need but its page is not, go to the site in that window (see below) rather than looking for it in other windows. Something the user calls already open may still be missing: if a tab search or list shows it only as recently closed, it is not open; go to its address instead.
 - Use select_window with a listed reference to read a candidate and make it the action target. Use desktop to refresh the inventory; old inventory references expire on refresh.
@@ -129,7 +129,7 @@ const EXAMPLE = `## Examples
 
 The user asks "What is 12 + 30?" with Calculator open. One reply: click the IDs of "1", "2", "Add", "3", "0", "Equals". Next reply, after the results show the display reading 42: done(success, "12 + 30 = 42").
 
-The user asks "Open Hacker News" and the inventory lists a browser window. First reply: select_window with that window's reference and keep "nothing". Next reply, with the window text showing w1_e13 field "Address and search bar" = "https://www.google.com/": click w1_e13, set_value w1_e13 to "https://news.ycombinator.com", key enter. If the reply stops before key enter because a suggestion list opened, the next reply is only key enter, in the same window. Once the window shows the Hacker News page, carry on with the task.
+The user asks "Open Hacker News" and the inventory lists a browser window, but the window selected in the initial context is Notes (IDs w1_…). First reply: select_window with the browser window's reference and keep "nothing". Next reply, with the window text showing w2_e13 field "Address and search bar" = "https://www.google.com/": click w2_e13, set_value w2_e13 to "https://news.ycombinator.com", key enter. Had the browser been the selected window, with its address field listed as w1_e13, those three actions would be the first reply, on w1_e13. If the reply stops before key enter because a suggestion list opened, the next reply is only key enter, in the same window. Once the window shows the Hacker News page, carry on with the task.
 
 The user asks "Search Wikipedia for Ada Lovelace" with a browser window already selected and its address field listed as w2_e9. One reply: click w2_e9, set_value w2_e9 to "https://en.wikipedia.org/wiki/Special:Search?search=Ada+Lovelace", key enter. If the result says the field cannot be replaced at once, the next reply is: select_text w2_e9 with its whole current address, type the new address, key enter.
 

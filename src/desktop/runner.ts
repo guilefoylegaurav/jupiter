@@ -12,7 +12,7 @@ import { HelperRunner } from "../runner/runner.js";
 import type { TraceSink } from "../trace/models.js";
 import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
-import type { DesktopProgress, DesktopWindow, FocusHint } from "./models.js";
+import type { DesktopProgress, DesktopWindow, FocusHint, Inventory } from "./models.js";
 import { openApp, type OpenedApp } from "./opener.js";
 import { WindowStage } from "./stage.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
@@ -92,8 +92,18 @@ export class DesktopRunner implements ActionRunner {
       : null;
   }
 
+  /**
+   * The inventory, plus the window that was in front when the user asked, already selected and
+   * read, so the first reply can act in it without spending a turn on `select_window`.
+   */
   async initialContext(signal: AbortSignal): Promise<string> {
-    return (await this.desktop(signal)).text;
+    const unavailable = await this.discover(signal);
+    const front = this.focusedRef();
+    const selected = front === null ? null : await this.trySelect(front, signal);
+    // Rendered after the selection, so the inventory marks it, with the same references.
+    const inventory = this.inventoryText(unavailable);
+    if (selected === null) return inventory;
+    return `${inventory}\n\nKestrel selected the window that was in front when the user asked. If the task needs another window, select it instead.\n${selected}`;
   }
 
   /** The user may have switched apps or closed the window, so it is checked and raised again. */
@@ -179,26 +189,31 @@ export class DesktopRunner implements ActionRunner {
   }
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {
+    const unavailable = await this.discover(signal);
+    return { kind: "context", text: this.inventoryText(unavailable) };
+  }
+
+  /** Replaces the candidates with fresh references; earlier ones expire. */
+  private async discover(signal: AbortSignal): Promise<Inventory["unavailable"]> {
     this.candidates.clear();
     this.progress("discovering", { kind: "looking" });
     const inventory = await discoverDesktop(this.options.helper, signal);
-    const windows = inventory.windows.map((target) => {
-      const ref = randomUUID();
-      this.candidates.set(ref, target);
-      return {
-        ref,
-        app: target.app,
-        title: target.title,
-        appFrontmost: target.frontmost,
-        minimized: target.minimized,
-        wasFocusedAtInput: sameWindow(target, this.options.focus),
-        selected: sameWindow(target, this.target),
-      };
-    });
-    return {
-      kind: "context",
-      text: `Desktop inventory (metadata only). Use select_window to inspect a relevant window; listing a window does not prove it is accessible. Earlier inventory references have expired.\n${wrapScreen(JSON.stringify({ windows, unavailable: inventory.unavailable }), "desktop")}`,
-    };
+    for (const target of inventory.windows) this.candidates.set(randomUUID(), target);
+    return inventory.unavailable;
+  }
+
+  /** The current candidates as the model sees them, marking the selection as it is now. */
+  private inventoryText(unavailable: Inventory["unavailable"]): string {
+    const windows = [...this.candidates].map(([ref, target]) => ({
+      ref,
+      app: target.app,
+      title: target.title,
+      appFrontmost: target.frontmost,
+      minimized: target.minimized,
+      wasFocusedAtInput: sameWindow(target, this.options.focus),
+      selected: sameWindow(target, this.target),
+    }));
+    return `Desktop inventory (metadata only). Use select_window to inspect a relevant window; listing a window does not prove it is accessible. Earlier inventory references have expired.\n${wrapScreen(JSON.stringify({ windows, unavailable }), "desktop")}`;
   }
 
   private async select(ref: string, signal: AbortSignal): Promise<ActionResult> {
@@ -331,9 +346,23 @@ export class DesktopRunner implements ActionRunner {
       ([, window]) => window.pid === pid && !window.minimized,
     );
     const only = refs.length === 1 ? refs[0] : undefined;
-    if (!only) return null;
+    return only ? await this.trySelect(only[0], signal) : null;
+  }
+
+  /** The inventory reference of the window in front at input, if it is listed and selectable. */
+  private focusedRef(): string | null {
+    const focus = this.options.focus;
+    if (focus === null) return null;
+    for (const [ref, window] of this.candidates) {
+      if (!window.minimized && sameWindow(window, focus)) return ref;
+    }
+    return null;
+  }
+
+  /** The selection's text, or null when the window changed or could not be read. */
+  private async trySelect(ref: string, signal: AbortSignal): Promise<string | null> {
     try {
-      const result = await this.select(only[0], signal);
+      const result = await this.select(ref, signal);
       return result.kind === "observed" ? result.text : null;
     } catch (error) {
       signal.throwIfAborted();

@@ -19,6 +19,7 @@ export function decide(
   switch (assessment.kind) {
     case "always-ask":
     case "unclear":
+    case "pointing":
       return { kind: "ask", canAllowApp: false };
     case "routine":
       return { kind: "allow" };

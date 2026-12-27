@@ -62,14 +62,15 @@ export function assessPointing(
     return { kind: "routine", reason: "Open a context menu; choosing from it is assessed next." };
   }
   const click = input.op === "click_at" && input.count === 2 ? "double_click" : "click";
+  const keys = input.op === "timeline" && !pointerOnly(input.events);
   const found = pointsOf(input).flatMap(([x, y]) =>
     pressable(snapshot, x, y).map((node) => {
-      // A timeline can put the caret somewhere and then type there.
-      const typing = input.op === "timeline" && isTextEntry(node);
+      // A timeline with keys can put the caret somewhere and then type there.
+      const typing = keys && isTextEntry(node);
       return assessItem(typing ? "type" : click, node);
     }),
   );
-  if (input.op === "timeline") {
+  if (input.op === "timeline" && keys) {
     // Keys go to the focused item, but a press can focus another and Tab can reach any.
     const tabs = input.events.some((line) => PRESSES_TAB.test(line));
     const reachable = snapshot.nodes.filter(
@@ -88,7 +89,7 @@ export function assessPointing(
   }
   const userStep = found.find(({ kind }) => kind === "user-step");
   if (userStep) return userStep;
-  if (input.op === "timeline") {
+  if (keys) {
     return {
       kind: "always-ask",
       reason: "This plays keys and pointer input that Kestrel can’t check one by one.",
@@ -102,12 +103,31 @@ export function assessPointing(
   // A run allowance covers recognised changes, but never one at a bare position.
   if (strict) return { kind: "always-ask", reason: strict.reason };
   return {
-    kind: "unclear",
+    kind: "pointing",
     reason:
-      input.op === "drag"
-        ? "Dragging can move, reorder or change things."
-        : "Kestrel only sees a picture of this spot and can’t be sure what a click there does.",
+      input.op === "click_at"
+        ? "Kestrel only sees a picture of this spot and can’t be sure what a click there does."
+        : "Dragging can move, reorder or change things.",
   };
+}
+
+/**
+ * Pointer events only, no keys: `down`, `up` and `move` at positions, and `glide` or `stroke`
+ * with a duration and then positions. A key such as `1` or `space` makes it not pointer-only.
+ */
+function pointerOnly(events: string[]): boolean {
+  return events.every((line) => {
+    const [, verb, ...args] = line.trim().split(/\s+/);
+    const isPoint = (word: string): boolean => EVENT_POINT.test(word);
+    if (verb === "down" || verb === "up" || verb === "move") {
+      return args.length > 0 && args.every(isPoint);
+    }
+    if (verb === "glide" || verb === "stroke") {
+      const [duration, ...points] = args;
+      return /^\d+(?:\.\d+)?$/.test(duration ?? "") && points.length > 0 && points.every(isPoint);
+    }
+    return false;
+  });
 }
 
 /** The controls at a position, and the innermost item whatever it is. */
