@@ -204,7 +204,7 @@ export class DesktopRunner implements ActionRunner {
     });
     return {
       kind: "context",
-      text: `Desktop inventory (metadata only). Use select_window to inspect a relevant window; listing a window does not prove it is accessible. Earlier inventory references have expired.\n${wrapScreen(JSON.stringify({ windows, unavailable: inventory.unavailable }))}`,
+      text: `Desktop inventory (metadata only). Use select_window to inspect a relevant window; listing a window does not prove it is accessible. Earlier inventory references have expired.\n${wrapScreen(JSON.stringify({ windows, unavailable: inventory.unavailable }), "desktop")}`,
     };
   }
 

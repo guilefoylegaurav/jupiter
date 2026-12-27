@@ -126,7 +126,7 @@ export class HelperRunner implements ActionRunner {
     signal.throwIfAborted();
     this.planned = snapshot;
     this.shown = snapshot;
-    return wrapScreen(renderSnapshot(snapshot));
+    return wrapScreen(renderSnapshot(snapshot), "window");
   }
 
   async refresh(signal: AbortSignal): Promise<string> {
@@ -530,7 +530,7 @@ export class HelperRunner implements ActionRunner {
     try {
       const snapshot = await this.readWindow();
       this.shown = snapshot;
-      return { kind: "observed", text: `The window now:\n${wrapScreen(renderSnapshot(snapshot))}` };
+      return { kind: "observed", text: windowText(snapshot) };
     } catch (error) {
       if (!(error instanceof HelperError)) throw error;
       return refused(`error: the window could not be read: ${error.message}`);

@@ -78,6 +78,7 @@ function toEvent(part: TextStreamPart<ToolSet>): ModelEvent | null {
       const { usage } = part;
       return {
         type: "usage",
+        cut: part.finishReason !== "stop" && part.finishReason !== "tool-calls",
         usage: {
           inputTokens: usage.inputTokens ?? null,
           cachedTokens: usage.inputTokenDetails.cacheReadTokens ?? null,

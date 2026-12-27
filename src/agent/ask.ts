@@ -16,6 +16,9 @@ const SECRET =
 
 const CHOOSE = "Make a sensible choice and say which in your summary, or finish.";
 
+/** `userWords` is set when the user saw the question: it and their reply, to outlive the result. */
+export type Asked = { text: string; userWords?: string };
+
 /** Narrow on purpose: importing LoopDeps from loop.ts would make a cycle. */
 type AskDeps = {
   asker: Asker | undefined;
@@ -26,15 +29,15 @@ type AskDeps = {
 
 /**
  * Shows the question and waits for the user, then re-reads the window. `asked` holds this
- * run's earlier questions and is appended to. Returns the text the model gets as the result.
+ * run's earlier questions and is appended to. `text` is what the model gets as the result.
  */
-export async function askUser(call: ToolCall, asked: string[], deps: AskDeps): Promise<string> {
+export async function askUser(call: ToolCall, asked: string[], deps: AskDeps): Promise<Asked> {
   const parsed = parseAsk(call);
-  if (!parsed.ok) return `not asked: ${parsed.message}`;
+  if (!parsed.ok) return { text: `not asked: ${parsed.message}` };
   const question = parsed.value;
-  const notAsked = (reason: string): string => {
+  const notAsked = (reason: string): Asked => {
     deps.trace?.({ type: "ask.refused", data: { callId: call.id, reason } });
-    return `not asked: ${reason} ${CHOOSE}`;
+    return { text: `not asked: ${reason} ${CHOOSE}` };
   };
   const { asker } = deps;
   if (asker === undefined) return notAsked("no one can answer here.");
@@ -56,8 +59,14 @@ export async function askUser(call: ToolCall, asked: string[], deps: AskDeps): P
 
   // The user may have switched apps or changed the window while answering.
   const window = await deps.runner.refresh(deps.signal);
-  if (answer.kind === "skipped") return `the user chose not to answer. ${CHOOSE}\n${window}`;
-  return `the user answered: ${JSON.stringify(answer.text)}\n${window}`;
+  const reply =
+    answer.kind === "skipped"
+      ? `the user chose not to answer. ${CHOOSE}`
+      : `the user answered: ${JSON.stringify(answer.text)}`;
+  return {
+    text: `${reply}\n${window}`,
+    userWords: `[Your earlier question to the user]\n${JSON.stringify(question)}\n${reply}`,
+  };
 }
 
 function refuse(question: Question, asked: string[]): string | null {

@@ -74,7 +74,7 @@ export async function runScript(
   return {
     ...sent,
     delivery: "delivered",
-    text: `ran the script. Its result:\n${wrapScreen(output.slice(0, MAX_OUTPUT_CHARS) + more)}`,
+    text: `ran the script. Its result:\n${wrapScreen(output.slice(0, MAX_OUTPUT_CHARS) + more, "script")}`,
   };
 }
 

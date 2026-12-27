@@ -7,9 +7,10 @@
 import type { ModelMessage } from "ai";
 
 import type { TraceSink } from "../trace/models.js";
-import { askUser } from "./ask.js";
+import { askUser, type Asked } from "./ask.js";
+import { compact, type UserWords } from "./compact.js";
 import { newGuards, recordGuards, type Guards } from "./guards.js";
-import { noteMessage, replyMessages, steerMessage, userMessage } from "./messages.js";
+import { noteMessage, replyMessages, steerMessage, steerWords, userMessage } from "./messages.js";
 import type {
   ActionResult,
   ActionRunner,
@@ -17,16 +18,20 @@ import type {
   DoneOutcome,
   LoopEvent,
   ModelClient,
+  ModelRequest,
   TaskEnd,
   ToolCall,
 } from "./models.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
 import { ReplyPaused, type Steering } from "./steering.js";
 import { DONE_ONLY, TOOLS, parseDone } from "./tools.js";
+import { removeOldScreens } from "./trim.js";
 
 const TURN_LIMIT = 100;
 const DONE_REFUSAL_LIMIT = 2;
 const PLAIN_ENDING_LIMIT = 2;
+/** Turns to wait after a summary failed or saved too little. */
+const COMPACT_AGAIN_TURNS = 5;
 
 const SKIP_STOPPED = "skipped: the user stopped the run. Nothing was sent.";
 const NOT_ENDED = "not accepted: the user paused the run before it ended.";
@@ -54,8 +59,15 @@ export type LoopDeps = {
 
 /** Task-wide state. Only this module changes it. */
 type Task = {
-  /** Append-only, so the provider can cache the prefix. */
+  /**
+   * Only appended to, so the provider can cache the prefix, except when `trimHistory` takes out
+   * old screen content or `compactHistory` replaces older steps with a summary.
+   */
   messages: ModelMessage[];
+  /** The request, instructions and answers in `messages`; a summary never replaces them. */
+  userWords: UserWords[];
+  /** No summary is tried before this turn. */
+  compactFrom: number;
   /** Actions whose outcome is unseen, bound to the window that must be observed. */
   unseen: Array<{ scope: string | null; text: string }>;
   guards: Guards;
@@ -75,6 +87,8 @@ type Reply = {
   calls: Array<{ call: ToolCall; result: string; image?: string }>;
   end: TaskEnd | null;
   interrupted: string | null;
+  /** The user's answer to this reply's question, if it was asked. */
+  userWords: string | null;
 };
 
 // ---- Task -------------------------------------------------------------------------
@@ -82,6 +96,8 @@ type Reply = {
 export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd> {
   const task: Task = {
     messages: [],
+    userWords: [],
+    compactFrom: 0,
     unseen: [],
     guards: newGuards(),
     turns: 0,
@@ -93,7 +109,8 @@ export async function runTask(request: string, deps: LoopDeps): Promise<TaskEnd>
   };
   try {
     deps.signal.throwIfAborted();
-    task.messages.push(userMessage(request, await deps.runner.initialContext(deps.signal)));
+    const context = await deps.runner.initialContext(deps.signal);
+    addFromUser(task, [userMessage(request, context)], request);
     return await turns(task, deps);
   } catch (error) {
     // Stop interrupts the model stream or an approval wait by aborting; anything else is a real failure.
@@ -110,6 +127,15 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     while (deps.steering?.paused) await takeInstruction(task, deps, deps.steering);
     if (task.turns >= task.turnLimit) break;
     task.turns++;
+    deps.onEvent({ type: "planning", turn: task.turns });
+    trimHistory(task, deps);
+    await compactHistory(task, deps);
+    if (deps.steering?.paused) {
+      // Paused during the summary: no reply was requested, so this was not a turn.
+      task.turns--;
+      retried = false;
+      continue;
+    }
     deps.runner.beginReply();
     const reply = await runReply(task, deps);
 
@@ -117,7 +143,7 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
       // Only what ran is kept; an ending the user interrupted does not count.
       const last = reply.calls.at(-1);
       if (reply.end && last) last.result = NOT_ENDED;
-      if (reply.calls.length > 0) task.messages.push(...replyMessages(reply.text, reply.calls));
+      if (reply.calls.length > 0) addReply(task, reply);
       retried = false;
       continue;
     }
@@ -132,7 +158,7 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     }
     retried = false;
 
-    task.messages.push(...replyMessages(reply.text, reply.calls));
+    addReply(task, reply);
     if (reply.end) return reply.end;
     // Stop is checked at the top of the next turn and by salvage.
     if (reply.interrupted !== null) task.messages.push(noteMessage(INTERRUPTED));
@@ -143,6 +169,60 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     }
   }
   return salvage(task, deps, "the run reached its turn limit.");
+}
+
+/** Adds messages of which the last holds what the user said. */
+function addFromUser(task: Task, messages: ModelMessage[], text: string): void {
+  task.messages.push(...messages);
+  task.userWords.push({ index: task.messages.length - 1, text });
+}
+
+function addReply(task: Task, reply: Reply): void {
+  const messages = replyMessages(reply.text, reply.calls);
+  if (reply.userWords === null) task.messages.push(...messages);
+  else addFromUser(task, messages, reply.userWords);
+}
+
+function nextRequest(task: Task, deps: LoopDeps): ModelRequest {
+  return {
+    system: SYSTEM_PROMPT,
+    messages: task.messages,
+    tools: deps.runner.tools ?? TOOLS,
+  };
+}
+
+/** Keeps the next request from growing without limit. */
+function trimHistory(task: Task, deps: LoopDeps): void {
+  const trimmed = removeOldScreens(nextRequest(task, deps));
+  if (trimmed === null) return;
+  const { messages, ...counts } = trimmed;
+  task.messages = messages;
+  deps.trace?.({ type: "loop.trimmed", data: { turn: task.turns, ...counts } });
+}
+
+/** For a history still too long after trimming. The run goes on as before if it cannot help. */
+async function compactHistory(task: Task, deps: LoopDeps): Promise<void> {
+  if (task.turns < task.compactFrom) return;
+  const compaction = await compact(nextRequest(task, deps), task.userWords, {
+    model: deps.model,
+    signal: AbortSignal.any([deps.signal, ...(deps.steering ? [deps.steering.signal] : [])]),
+    onUsage: (usage) => {
+      deps.onEvent({ type: "usage", turn: task.turns, usage });
+    },
+  });
+  deps.signal.throwIfAborted();
+  // A pause may have cut the summary short, which is not a failure.
+  if (compaction === null || deps.steering?.paused) return;
+  const { history, ...counts } = compaction;
+  if (history === null) task.compactFrom = task.turns + COMPACT_AGAIN_TURNS;
+  else {
+    task.messages = history.messages;
+    task.userWords = history.userWords;
+  }
+  deps.trace?.({
+    type: "loop.compacted",
+    data: { turn: task.turns, ok: history !== null, ...counts },
+  });
 }
 
 /** Waits for the user, then gives the model their words and what changed on screen meanwhile. */
@@ -162,7 +242,7 @@ async function takeInstruction(task: Task, deps: LoopDeps, steering: Steering): 
     );
     return;
   }
-  task.messages.push(steerMessage(instruction, window));
+  addFromUser(task, [steerMessage(instruction, window)], steerWords(instruction));
   // A new plan starts with fresh limits. Unseen results stay: they must still be checked.
   task.guards = newGuards();
   task.doneRefusals = 0;
@@ -192,24 +272,19 @@ function plainEnding(task: Task, text: string, trace: TraceSink | undefined): Ta
 
 /** Streams one reply and runs each call as soon as it is complete; stops when a result ends the reply. */
 async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
-  const reply: Reply = { text: "", calls: [], end: null, interrupted: null };
+  const reply: Reply = { text: "", calls: [], end: null, interrupted: null, userWords: null };
   const cutReply = new AbortController(); // drops whatever the model is still writing
   const signal = AbortSignal.any([
     deps.signal,
     cutReply.signal,
     ...(deps.steering ? [deps.steering.signal] : []),
   ]);
-  const request = {
-    system: SYSTEM_PROMPT,
-    messages: task.messages,
-    tools: deps.runner.tools ?? TOOLS,
-  };
+  const request = nextRequest(task, deps);
   const started = performance.now();
   let sentThisReply = false;
   /** Asked once the stream is closed, so no connection stays open while the user thinks. */
   let question: ToolCall | null = null;
 
-  deps.onEvent({ type: "planning", turn: task.turns });
   try {
     for await (const event of deps.model.stream(request, signal)) {
       if (event.type === "text") {
@@ -297,15 +372,18 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
     cutReply.abort();
     deps.onEvent({ type: "reply", turn: task.turns, ms: performance.now() - started });
   }
-  if (question !== null)
-    reply.calls.push({ call: question, result: await ask(task, deps, question) });
+  if (question !== null) {
+    const { text, userWords } = await ask(task, deps, question);
+    reply.calls.push({ call: question, result: text });
+    reply.userWords = userWords ?? null;
+  }
   return reply;
 }
 
 /** A pause that arrived first wins; nothing awaits between this check and the question showing. */
-async function ask(task: Task, deps: LoopDeps, call: ToolCall): Promise<string> {
-  if (deps.signal.aborted) return SKIP_STOPPED;
-  if (deps.steering?.paused) return NOT_ASKED_PAUSED;
+async function ask(task: Task, deps: LoopDeps, call: ToolCall): Promise<Asked> {
+  if (deps.signal.aborted) return { text: SKIP_STOPPED };
+  if (deps.steering?.paused) return { text: NOT_ASKED_PAUSED };
   return askUser(call, task.asked, {
     asker: deps.asker,
     runner: deps.runner,
@@ -383,6 +461,7 @@ async function salvage(task: Task, deps: LoopDeps, reason: string): Promise<Task
       `the run is stopping: ${reason} Only done is available: call done with "partial" or "failed" and say what was and was not done.`,
     ),
   );
+  trimHistory(task, deps);
   const request = { system: SYSTEM_PROMPT, messages: task.messages, tools: DONE_ONLY };
   deps.onEvent({ type: "planning", turn: task.turns });
   for await (const event of deps.model.stream(request, deps.signal)) {

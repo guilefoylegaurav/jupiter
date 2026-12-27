@@ -77,7 +77,7 @@ function at({ x, y }: Position): string {
 }
 
 export function windowText(snapshot: WindowSnapshot): string {
-  return `The window now:\n${wrapScreen(renderSnapshot(snapshot))}`;
+  return `The window now:\n${wrapScreen(renderSnapshot(snapshot), "window")}`;
 }
 
 /**
@@ -136,7 +136,7 @@ export function changesText(changes: Change[], after: WindowSnapshot): string {
   // Additions alone are never longer than the window; a context menu can add 50 lines.
   const added = changes.every((change) => change.kind === "added");
   if (!added && (changes.length > MAX_DIFF_LINES || changes.length > after.nodes.length / 2)) {
-    return `Most of the window changed. The window now:\n${wrapScreen(renderSnapshot(after))}`;
+    return `Most of the window changed. The window now:\n${wrapScreen(renderSnapshot(after), "window")}`;
   }
   return `Changes:\n${wrapScreen(renderChanges(changes).join("\n"))}`;
 }

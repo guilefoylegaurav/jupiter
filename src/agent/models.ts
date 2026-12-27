@@ -37,7 +37,12 @@ export type ModelEvent =
   | { type: "text"; text: string }
   | { type: "call"; call: ToolCall }
   /** Sent once the provider reports counts, usually at the end of the reply. */
-  | { type: "usage"; usage: Usage }
+  | {
+      type: "usage";
+      usage: Usage;
+      /** The provider ended the reply early, e.g. at its length limit or a content filter. */
+      cut?: boolean;
+    }
   /** The reply failed or broke off; the loop decides whether to retry. */
   | { type: "error"; message: string };
 
