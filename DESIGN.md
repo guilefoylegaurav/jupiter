@@ -14,9 +14,9 @@
 
 ## Q: What is the visual direction?
 
-**A:** A compact desktop utility with Omarchy/Linux-inspired restraint, not a Linux port or a chat dashboard. Use opaque surfaces, crisp borders, subtle shadows, one jade-teal accent, system sans-serif text, and system monospace for small numerical details. Support system light/dark appearance through semantic CSS variables. Exact colors remain adjustable; the Stitch exports are reference material, not production code or approved tokens.
+**A:** A compact desktop utility with Omarchy/Linux-inspired restraint, not a Linux port or a chat dashboard. Use opaque white surfaces, crisp light-grey borders, subtle shadows, macOS system blue (`#007AFF`) as the one accent, system sans-serif text, and system monospace for small numerical details. The overlay is light in every system appearance (user decision, 2026-12-28); colours live in semantic CSS variables. Exact colors remain adjustable; the Stitch exports are reference material, not production code or approved tokens.
 
-**Example:** A quiet charcoal circle with an upward-chevron mark and a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel. The upward chevron is Jupiter's mark in the bubble, Acting state, and expanded header; do not substitute a feather or bird icon.
+**Example:** (2026-12-28, user) A white circle holding a small animated Jupiter (banded planet, swirls, Great Red Spot) and a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel. The same planet (`Planet.tsx`) is the mark in the bubble and the expanded header. Status pills beside the bubble are blue with white text; panels are white with blue primary buttons, blue-outlined secondary buttons and blue text buttons.
 
 ## Q: What are the four visual states?
 
@@ -24,19 +24,19 @@
 
 | State        | Surface            | Controls and content                                     |
 | ------------ | ------------------ | -------------------------------------------------------- |
-| Rest         | Round bubble       | Jupiter mark and outer context ring; tapping opens input |
+| Rest         | Round bubble       | Slowly turning planet on white, context ring; tap opens input |
 | Input: voice | Round bubble       | Microphone-driven wave, live transcript, Cancel beside it |
 | Input: text  | Rounded box        | Labeled text field, Send, and Cancel                     |
-| Acting       | Round animated orb | Current action label and visible Stop beside it          |
+| Acting       | Round animated orb | Fast-spinning planet, day/night sweep, action label, Stop |
 | Paused       | Rounded box        | Text field for a new instruction, Resume, and Stop       |
 | Question     | Rounded box        | The agent's question, answer field, options, Skip, Stop  |
 | Display      | Rounded box        | Result, approval, question, stopped state, or error      |
 
-**Flow:** Rest -> Input -> Acting -> Display -> Rest. Approval can return Display to Acting. Voice input starts from Rest or a result with "Hey Jupiter".
+**Flow:** Rest -> Input -> Acting -> Display -> Rest. Approval can return Display to Acting. Voice input starts from Rest with "Hey Jupiter", or from a showing result with any speech.
 
 ## Q: How does the bubble morph and animate?
 
-**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. While a run is active, an arc circles the bubble's edge; the separate dotted context ring is never animated. While the model is thinking, the chevron also flashes and the status bubble is hidden. The bubble is 56 px and panels are 380 px wide; a result is as tall as its text, up to 560 px, and scrolls only beyond that.
+**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. While a run is active, an arc circles the bubble's edge; the separate dotted context ring is never animated. At rest the planet's bands drift slowly (a 50 s loop) and its swirls turn every 14 s; while a run is active, thinking included, bands loop every 3.2 s and swirls every 1.6 s, and the bubble behind the planet is split white (day) and black (night) by a line that sweeps round every 4.8 s. While the model is thinking the status bubble is hidden. Reduced motion shows a still planet. The bubble is 56 px and panels are 380 px wide; a result is as tall as its text, up to 560 px, and scrolls only beyond that.
 
 **Flow:** Fade old content -> transform the anchored surface -> reveal new content. Reduced motion removes rotation and spatial transitions without hiding status or controls. Animation completion never gates permission, execution, or Stop.
 
@@ -114,15 +114,15 @@
 
 ## Q: How are completion, errors, and dismissals presented?
 
-**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. Every result, including failures and uncertain delivery, collapses after 15 seconds (user decision, 2026-12-23). Moving the pointer over it pauses this, and the 15 seconds restart when the pointer leaves. Pending approvals never time out. Collapse only changes presentation, not conversation or execution state.
+**A:** Use the same Display surface with distinct success, partial, failed, stopped, and uncertain outcomes. Distinguish delivery from verified outcome. Every result, including failures and uncertain delivery, collapses after 15 seconds (user decision, 2026-12-23). Moving the pointer over it pauses this, and the 15 seconds restart when the pointer leaves. Pending approvals never time out. Collapse only changes presentation, not conversation or execution state. A result has one button, Dismiss (2026-12-28, user); it and the 15 s timer name the result's run, so a late one cannot cancel a request spoken meanwhile.
 
 **Example:** "Stopped; text delivery is uncertain" is not shown as a successful edit and offers no automatic resend.
 
-## Q: What do New Run and follow-up commands mean?
+## Q: What do a new run and follow-up commands mean?
 
-**A:** New Run starts with empty conversation history and clears prior run-scoped approvals; it does not undo app changes. Do not reset an executing run silently: stop and settle it first. The existing `runTask()` creates a fresh history for each invocation and does not expose continuation. Initial integration must label fresh submissions honestly; continuing a completed run's history needs an explicit later design, not history copied into React.
+**A:** Every run, whether typed, spoken or started from a result card, starts with empty conversation history and clears prior run-scoped approvals; it does not undo app changes. Do not reset an executing run silently: stop and settle it first. The existing `runTask()` creates a fresh history for each invocation and does not expose continuation. Initial integration must label fresh submissions honestly; continuing a completed run's history needs an explicit later design, not history copied into React.
 
-**Flow:** Completed task -> New Run -> empty history, allowances, inventory references, and selection -> optional focus hint and a fresh desktop inventory. The model selects and reads relevant windows again; old element IDs never carry into the new run.
+**Flow:** Completed task -> Dismiss -> Rest. Or: speak while the result shows -> listening -> empty history, allowances, inventory references, and selection -> optional focus hint and a fresh desktop inventory -> new run. The model selects and reads relevant windows again; old element IDs never carry into the new run.
 
 ## Q: What exactly does the context ring measure?
 
@@ -132,13 +132,13 @@
 
 ## Q: What happens to voice features in this implementation?
 
-**A:** Spoken requests are implemented. A small microphone button on the bubble's corner, and in panel headers, turns the microphone on or off; it is off at launch, and off really stops capture. With it on, "Hey Jupiter" at rest or over a result turns the chevron into a wave drawn from the real microphone level, with the live transcript and Cancel beside it. A 1.0 s pause submits (1.5 s until 2026-12-27); the caption changes to "Starting…" while desktop setup finishes. Saying nothing returns to rest. A transcription failure shows a short message for 15 seconds. A request that cannot start opens the text box with its transcript, without taking the keyboard. Reduced motion shows a still wave. Tapping the bubble still opens typed input. During a run no wake word is needed: speaking pauses it at once, and the bubble shows the wave, what was heard, Resume and Stop. "Stop" ends the run, saying nothing resumes it, anything else steers it. With the microphone on, question and approval cards show what is heard instead of a text box: an option's words pick it, "skip" skips, only "allow" / "approve" allows once ("yes" or "okay" does not), "no" / "deny" denies, and anything else on an approval card is an instruction, so the step is not taken. Turning the microphone off brings the text boxes back. All output stays text-only.
+**A:** Spoken requests are implemented. The microphone turns on at launch and has no button or mute (user decision, 2026-12-28; a later settings app will mute). If it cannot start, it stays off, and the text box and bubble tooltip say why until restart. "Hey Jupiter" at rest, or any speech while a result shows (after a 500 ms wait and 300 ms of quiet), turns the planet into a wave drawn from the real microphone level, with the live transcript and Cancel beside it. A 500 ms pause submits (1.5 s until 2026-12-27, 1.0 s until 2026-12-28); the caption changes to "Starting…" while desktop setup finishes. Saying nothing returns to rest. A transcription failure shows a short message for 15 seconds. A request that cannot start opens the text box with its transcript, without taking the keyboard. Reduced motion shows a still wave. Tapping the bubble still opens typed input. During a run no wake word is needed: speaking pauses it at once, and the bubble shows the wave, what was heard, Resume and Stop. "Stop" ends the run, saying nothing resumes it, anything else steers it. With the microphone on, question and approval cards show what is heard instead of a text box: an option's words pick it, "skip" skips, only "allow" / "approve" allows once ("yes" or "okay" does not), "no" / "deny" denies, and anything else on an approval card is an instruction, so the step is not taken. When the microphone is off, the text boxes come back. All output stays text-only.
 
 **Flow:** Microphone on -> "Hey Jupiter, open Calculator" -> live wave and transcript -> pause -> Acting with clickable Stop -> text Display.
 
 ## Q: What accessibility and privacy requirements apply?
 
-**A:** Provide keyboard-operable controls, visible focus, accessible input labels, readable contrast in both themes, and a usable reduced-motion mode. Keep Stop clearly exposed, not obscured behind the orb. Announce meaningful stage changes without flooding assistive technology with rapid actions. Render model and screen text as text, never trusted HTML or instructions. Keep API keys in main, avoid logging snapshots, and avoid revealing full typed content in routine progress labels. Explain that relevant app content is sent to Google.
+**A:** Provide keyboard-operable controls, visible focus, accessible input labels, readable contrast on the light overlay regardless of system appearance, and a usable reduced-motion mode. Keep Stop clearly exposed, not obscured behind the orb. Announce meaningful stage changes without flooding assistive technology with rapid actions. Render model and screen text as text, never trusted HTML or instructions. Keep API keys in main, avoid logging snapshots, and avoid revealing full typed content in routine progress labels. Explain that relevant app content is sent to Google.
 
 **Example:** The status says "Entering text", not the complete private text being entered. Approval still provides the necessary action details deliberately rather than becoming a routine telemetry feed.
 
