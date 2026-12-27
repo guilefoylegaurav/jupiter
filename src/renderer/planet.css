@@ -1,0 +1,80 @@
+/* Jupiter's planet mark and the bubble behind it. */
+
+/* The bubble is white behind the planet and the wave; acting splits it into day and night. */
+.surface.orb.planet-orb {
+  background: #fff;
+}
+@property --planet-turn {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+/* At 0deg the right half is day and the left half night, matching .planet-night. */
+.surface.orb.planet-orb.is-acting {
+  background: conic-gradient(
+    from var(--planet-turn),
+    #fff 0deg 177deg,
+    #0b0d12 183deg 357deg,
+    #fff 360deg
+  );
+}
+
+.planet {
+  display: block;
+  flex-shrink: 0;
+}
+.planet-strip {
+  animation: planet-drift 50s linear infinite;
+}
+.planet-swirl {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: planet-swirl 14s linear infinite;
+}
+.planet-night {
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+}
+
+.planet.is-acting .planet-strip {
+  animation-duration: 3.2s;
+}
+.planet.is-acting .planet-swirl {
+  animation-duration: 1.6s;
+}
+/* The terminator sweeps more calmly than the bands turn, but in step with the bubble. */
+.surface.orb.planet-orb.is-acting,
+.planet.is-acting .planet-night {
+  animation: planet-turn 4.8s linear infinite;
+}
+.surface.orb.planet-orb.is-acting {
+  animation-name: planet-sky;
+}
+
+/* Listed last and as specific as the acting rules, so stillness wins over them. */
+.planet.is-still :is(.planet-strip, .planet-swirl, .planet-night),
+.surface.orb.planet-orb.is-acting:has(.planet.is-still) {
+  animation: none;
+}
+
+@keyframes planet-drift {
+  to {
+    /* Exactly one band period, so the second copy lands where the first began. */
+    transform: translateX(-40px);
+  }
+}
+@keyframes planet-swirl {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+@keyframes planet-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes planet-sky {
+  to {
+    --planet-turn: 360deg;
+  }
+}

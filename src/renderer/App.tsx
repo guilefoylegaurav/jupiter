@@ -1,4 +1,4 @@
-import { CaretUpIcon, PauseIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
+import { PauseIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { motion } from "motion/react";
 import { useCallback } from "react";
 
@@ -7,6 +7,7 @@ import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay, hasTextToReview } from "./Display.js";
 import { ListeningStatus, SpokenPause, Wave } from "./Listening.js";
 import { PausedRun } from "./PausedRun.js";
+import { Planet } from "./Planet.js";
 import { Question } from "./Question.js";
 import { useBackend } from "./use-backend.js";
 import { useDrag } from "./use-drag.js";
@@ -70,7 +71,7 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
   const voice = state.microphone === "on" ? { level, still: surface.reduced === true } : null;
   const stopping = view.kind === "acting" && view.activity.kind === "stopping";
   const status = activity ? activityText(activity) : "";
-  // The bubble itself shows thinking; an error takes the status text's place.
+  // Thinking shows no status text, like the bubble; an error takes the status text's place.
   const thinking = view.kind === "acting" && activity?.kind === "thinking";
   const showsStatus = status !== "" && !thinking && !issue;
   const app =
@@ -131,7 +132,11 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
         // Changing corner moves the window too, so only a change of shape is animated.
         layoutDependency={surface.size}
         data-hit
-        className={`surface ${expanded ? "panel" : "orb"} ${thinking ? "is-thinking" : ""}`}
+        className={
+          expanded
+            ? "surface panel"
+            : `surface orb planet-orb ${view.kind === "acting" ? "is-acting" : ""}`
+        }
         style={{
           width: expanded ? "min(380px, calc(100vw - 40px))" : 56,
           height: expanded ? PANEL_HEIGHT[surface.size] : 56,
@@ -174,7 +179,11 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
               {hearing ? (
                 <Wave level={level} still={surface.reduced === true || heardEnded} />
               ) : (
-                <CaretUpIcon size={26} weight="bold" />
+                <Planet
+                  mode={view.kind === "acting" ? "acting" : "rest"}
+                  still={surface.reduced === true}
+                  size={38}
+                />
               )}
             </button>
           </>
@@ -195,7 +204,7 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
               }}
             >
               <div className="wordmark">
-                <CaretUpIcon size={18} weight="bold" />
+                <Planet mode="rest" still={surface.reduced === true} size={18} />
                 <span>jupiter</span>
               </div>
               {view.kind !== "input" && (
