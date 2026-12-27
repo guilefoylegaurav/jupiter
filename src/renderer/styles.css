@@ -299,32 +299,6 @@ h1 {
   border-radius: 2px;
   background: currentColor;
 }
-.microphone {
-  color: var(--secondary);
-}
-.microphone.is-on {
-  color: var(--accent);
-}
-.orb-badge {
-  position: absolute;
-  right: -10px;
-  bottom: -10px;
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 50%;
-}
-.at-left .orb-badge {
-  right: auto;
-  left: -10px;
-}
-.orb-badge:hover:not(:disabled) {
-  background: var(--accent-soft);
-}
 .orb-pause {
   right: 110px;
 }
@@ -367,19 +341,13 @@ h1 {
   font-weight: 600;
   letter-spacing: -0.45px;
 }
-.wordmark svg {
-  color: var(--accent);
-}
 .header-caption {
   font-size: 10px;
   color: var(--secondary);
   margin-left: auto;
 }
-.panel-header > .icon-button:not(.microphone) {
+.panel-header > .icon-button {
   margin-left: auto;
-}
-.panel-header > .microphone {
-  margin-left: -6px;
 }
 .icon-button {
   border: 0;
