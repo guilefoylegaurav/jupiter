@@ -1,4 +1,5 @@
 import type { ToolCall, ToolSpec } from "../agent/models.js";
+import { KEEP_PARAMETER, SELECT_NEEDS, parseKeep } from "../agent/notes.js";
 import { TOOLS, type Parsed } from "../agent/tools.js";
 
 export const DESKTOP_TOOLS: ToolSpec[] = [
@@ -11,7 +12,7 @@ export const DESKTOP_TOOLS: ToolSpec[] = [
   {
     name: "select_window",
     description:
-      "Select a window from the latest desktop inventory and read it. This issues fresh element IDs.",
+      "Select a window from the latest desktop inventory and read it. This issues fresh element IDs. The window you leave is soon dropped from the history, so say in keep what you still need from it.",
     parameters: {
       type: "object",
       properties: {
@@ -19,8 +20,9 @@ export const DESKTOP_TOOLS: ToolSpec[] = [
           type: "string",
           description: "A window reference from the latest desktop inventory",
         },
+        keep: KEEP_PARAMETER,
       },
-      required: ["ref"],
+      required: ["ref", "keep"],
       additionalProperties: false,
     },
   },
@@ -51,7 +53,11 @@ export function isDesktopTool(name: string): boolean {
 }
 
 export function parseDesktopAction(call: ToolCall): Parsed<DesktopAction> {
-  if (call.invalid !== undefined) return { ok: false, message: "Invalid desktop tool arguments." };
+  if (call.invalid !== undefined) {
+    const message =
+      call.name === "select_window" ? SELECT_NEEDS : "Invalid desktop tool arguments.";
+    return { ok: false, message };
+  }
   const input = call.input;
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return { ok: false, message: "Desktop tools require a request object." };
@@ -62,7 +68,9 @@ export function parseDesktopAction(call: ToolCall): Parsed<DesktopAction> {
     "ref" in input &&
     typeof input.ref === "string" &&
     input.ref.length > 0 &&
-    input.ref.length <= 160
+    input.ref.length <= 160 &&
+    // Only the history keeps it, as the model's own call; nothing here acts on it.
+    parseKeep(input) !== null
   ) {
     return { ok: true, value: { tool: "select_window", ref: input.ref } };
   }
@@ -73,5 +81,5 @@ export function parseDesktopAction(call: ToolCall): Parsed<DesktopAction> {
     }
     return { ok: true, value: { tool: "open_app", name } };
   }
-  return { ok: false, message: "select_window requires a listed window reference." };
+  return { ok: false, message: SELECT_NEEDS };
 }

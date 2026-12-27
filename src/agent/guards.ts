@@ -30,7 +30,8 @@ export function recordGuards(
   call: ToolCall,
   result: ActionResult,
 ): { guards: Guards; nudge: string | null } {
-  const signature = `${call.name} ${JSON.stringify(call.input)} → ${outcomeOf(result)}`;
+  const input = call.name === "select_window" ? withoutKeep(call.input) : call.input;
+  const signature = `${call.name} ${JSON.stringify(input)} → ${outcomeOf(result)}`;
   const next: Guards = {
     errorsInRow: result.kind === "refused" ? guards.errorsInRow + 1 : 0,
     noEffect: { ...guards.noEffect },
@@ -66,6 +67,14 @@ export function recordGuards(
     };
   }
   return { guards: next, nudge: null };
+}
+
+/** Rewording select_window's note does not make the same selection new. */
+function withoutKeep(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || !("keep" in input)) return input;
+  const action: Record<string, unknown> = { ...input };
+  delete action.keep;
+  return action;
 }
 
 function outcomeOf(result: ActionResult): string {

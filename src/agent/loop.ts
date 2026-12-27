@@ -24,7 +24,8 @@ import type {
 } from "./models.js";
 import { SYSTEM_PROMPT } from "./prompt.js";
 import { ReplyPaused, type Steering } from "./steering.js";
-import { DONE_ONLY, TOOLS, parseDone } from "./tools.js";
+import { DONE_ONLY, TOOLS, parseDone, parseNote } from "./tools.js";
+import { NOTED } from "./notes.js";
 import { removeOldScreens } from "./trim.js";
 
 const TURN_LIMIT = 100;
@@ -87,6 +88,8 @@ type Reply = {
   calls: Array<{ call: ToolCall; result: string; image?: string }>;
   end: TaskEnd | null;
   interrupted: string | null;
+  /** The provider ended it early, e.g. at its length limit, so its text may be unfinished. */
+  cut: boolean;
   /** The user's answer to this reply's question, if it was asked. */
   userWords: string | null;
 };
@@ -159,11 +162,21 @@ async function turns(task: Task, deps: LoopDeps): Promise<TaskEnd> {
     retried = false;
 
     addReply(task, reply);
+    // An ending the model wrote before Stop was processed is not the run's ending; runTask
+    // turns this into a stopped run.
+    deps.signal.throwIfAborted();
     if (reply.end) return reply.end;
     // Stop is checked at the top of the next turn and by salvage.
     if (reply.interrupted !== null) task.messages.push(noteMessage(INTERRUPTED));
     if (task.guards.stop !== null) return salvage(task, deps, task.guards.stop);
-    if (reply.calls.length === 0) {
+    // Text beside nothing but accepted notes, in a reply that was not cut, is still a plain
+    // answer; notes alone are not empty.
+    const onlyNotes = reply.calls.every(
+      ({ call, result }) => call.name === "note" && result === NOTED,
+    );
+    const answered =
+      onlyNotes && reply.interrupted === null && !reply.cut && reply.text.trim() !== "";
+    if (reply.calls.length === 0 || answered) {
       const end = plainEnding(task, reply.text, deps.trace);
       if (end) return end;
     }
@@ -272,7 +285,14 @@ function plainEnding(task: Task, text: string, trace: TraceSink | undefined): Ta
 
 /** Streams one reply and runs each call as soon as it is complete; stops when a result ends the reply. */
 async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
-  const reply: Reply = { text: "", calls: [], end: null, interrupted: null, userWords: null };
+  const reply: Reply = {
+    text: "",
+    calls: [],
+    end: null,
+    interrupted: null,
+    cut: false,
+    userWords: null,
+  };
   const cutReply = new AbortController(); // drops whatever the model is still writing
   const signal = AbortSignal.any([
     deps.signal,
@@ -292,8 +312,10 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         continue;
       }
       if (event.type === "usage") {
-        // Arrives after the last call, so a reply cut short never reports it.
+        // Arrives after the last call, so a reply Kestrel cuts itself never reports it; one the
+        // provider ended early reports it with `cut`.
         deps.onEvent({ type: "usage", turn: task.turns, usage: event.usage });
+        if (event.cut === true) reply.cut = true;
         continue;
       }
       if (event.type === "error") {
@@ -305,6 +327,22 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       const call = event.call;
       if (reply.calls.length === 0) {
         deps.onEvent({ type: "first_call", turn: task.turns, ms: performance.now() - started });
+      }
+      // Before any call, done included: once Stop is processed nothing more is handled.
+      if (deps.signal.aborted) {
+        reply.calls.push({ call, result: SKIP_STOPPED });
+        break;
+      }
+      if (call.name === "note") {
+        // Only the history keeps it; nothing is sent, so an accepted note lets the reply go on.
+        const result = takeNote(call, task.turns, deps.trace);
+        reply.calls.push({ call, result });
+        if (result === NOTED) continue;
+        deps.trace?.({
+          type: "reply.boundary",
+          data: { turn: task.turns, callId: call.id, reason: "note_refused" },
+        });
+        break;
       }
       if (call.name === "done") {
         const judged = judgeDone(call, task, sentThisReply);
@@ -333,10 +371,6 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
           data: { turn: task.turns, callId: call.id, reason: "asked" },
         });
         break; // anything planned after the question was planned without its answer
-      }
-      if (deps.signal.aborted) {
-        reply.calls.push({ call, result: SKIP_STOPPED });
-        break;
       }
 
       const result = await deps.runner.run(call, deps.signal);
@@ -390,6 +424,17 @@ async function ask(task: Task, deps: LoopDeps, call: ToolCall): Promise<Asked> {
     signal: deps.signal,
     ...(deps.trace ? { trace: deps.trace } : {}),
   });
+}
+
+/** The result the model sees for its note. */
+function takeNote(call: ToolCall, turn: number, trace: TraceSink | undefined): string {
+  const note = parseNote(call);
+  trace?.({
+    type: "note",
+    data: { turn, callId: call.id, ok: note.ok },
+    ...(note.ok ? { content: { note: note.value } } : {}),
+  });
+  return note.ok ? NOTED : `error: ${note.message}`;
 }
 
 /** The rest of the reply was planned before this result was known. */

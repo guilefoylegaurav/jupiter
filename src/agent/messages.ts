@@ -91,6 +91,50 @@ export function mapShown(
   });
 }
 
+/** The model's own calls in one message, in order, with their arguments as written. */
+export function callsOf(
+  message: ModelMessage,
+): Array<{ id: string; name: string; input: unknown }> {
+  if (message.role !== "assistant" || typeof message.content === "string") return [];
+  return message.content.flatMap((part) =>
+    part.type === "tool-call"
+      ? [{ id: part.toolCallId, name: part.toolName, input: part.input }]
+      : [],
+  );
+}
+
+/** New messages with each call's arguments passed through `change`; everything else stays. */
+export function mapCalls(
+  messages: readonly ModelMessage[],
+  change: (call: { id: string; name: string; input: unknown }) => unknown,
+): ModelMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "assistant" || typeof message.content === "string") return message;
+    const content = message.content.map((part) =>
+      part.type === "tool-call"
+        ? {
+            ...part,
+            input: change({ id: part.toolCallId, name: part.toolName, input: part.input }),
+          }
+        : part,
+    );
+    return { ...message, content };
+  });
+}
+
+/** The text of every call's result, by call ID. */
+export function resultsById(messages: readonly ModelMessage[]): Map<string, string> {
+  const results = new Map<string, string>();
+  for (const message of messages) {
+    if (message.role !== "tool") continue;
+    for (const part of message.content) {
+      if (part.type !== "tool-result") continue;
+      results.set(part.toolCallId, fromOutput(part.output)?.text ?? "");
+    }
+  }
+  return results;
+}
+
 /** One message as plain text, without replay data or pictures. */
 export function messageText({ content }: ModelMessage): string {
   if (typeof content === "string") return content;

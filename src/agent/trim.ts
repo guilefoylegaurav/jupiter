@@ -15,6 +15,8 @@ const TRIM_ABOVE_TOKENS = 40_000;
 const MIN_SAVING_TOKENS = 10_000;
 const CHARS_PER_TOKEN = 4;
 const PICTURE_TOKENS = 1_000;
+/** A title can be any length; this is enough to tell windows apart. */
+const WINDOW_HEADER_MAX = 200;
 
 type Trimmed = {
   messages: ModelMessage[];
@@ -36,11 +38,12 @@ export function removeOldScreens(request: ModelRequest): Trimmed | null {
   let position = 0;
   let removed = 0;
   const messages = mapShown(request.messages, ({ text, image }) => {
-    const kept = mapScreens(text, (content) => {
+    const kept = mapScreens(text, (content, kind) => {
+      const placeholder = kind === "window" ? removedWindow(content) : REMOVED_SCREEN;
       // Shorter content, including an earlier placeholder, would gain nothing.
-      if (isNeeded(position++) || content.length <= REMOVED_SCREEN.length) return content;
+      if (isNeeded(position++) || content.length <= placeholder.length) return content;
       removed++;
-      return REMOVED_SCREEN;
+      return placeholder;
     });
     if (image === undefined) return { text: kept };
     if (isNeeded(position++)) return { text: kept, image };
@@ -51,6 +54,16 @@ export function removeOldScreens(request: ModelRequest): Trimmed | null {
   const tokensAfter = estimateTokens({ ...request, messages });
   if (tokensBefore - tokensAfter < MIN_SAVING_TOKENS) return null;
   return { messages, tokensBefore, tokensAfter, removed };
+}
+
+/**
+ * A window keeps its first line, which names it (`window 39994 "Hacker News" (253 nodes)`), so
+ * the notes written after it still say where they came from. Still inside the screen markers.
+ */
+function removedWindow(content: string): string {
+  const header = content.split("\n", 1)[0] ?? "";
+  if (header === REMOVED_SCREEN) return REMOVED_SCREEN;
+  return `${header.slice(0, WINDOW_HEADER_MAX)}\n${REMOVED_SCREEN}`;
 }
 
 /** Tells by position which items must stay. */

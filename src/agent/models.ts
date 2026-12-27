@@ -105,6 +105,9 @@ export type DoneOutcome = "success" | "partial" | "failed";
 /** A checked ask_user call, as the user sees it. Options are one-click answers. */
 export type Question = { message: string; options: string[] };
 
+/** A checked note call. Empty strings stand for parts left out. */
+export type Note = { done: string; learned: string; next: string };
+
 /** The user's reply to a question. Neither kind is approval of any action. */
 export type Answer = { kind: "answered"; text: string } | { kind: "skipped" };
 
