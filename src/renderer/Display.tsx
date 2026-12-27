@@ -194,10 +194,10 @@ export function ResultDisplay({ view, send }: { view: Result; send: Send }) {
         {visible(view.message)}
       </div>
       <div className="result-actions">
-        <button className="primary-button" onClick={() => void send({ type: "new-run" })}>
-          New run <ArrowUpRightIcon size={14} />
-        </button>
-        <button className="text-button" onClick={() => void send({ type: "collapse" })}>
+        <button
+          className="primary-button"
+          onClick={() => void send({ type: "dismiss", runId: view.runId })}
+        >
           Dismiss
         </button>
       </div>

@@ -186,8 +186,7 @@ function registerBridge(
         // or prove the child helper is authorized. Retry checks the actual helper.
         session.permissionRequested(systemPreferences.isTrustedAccessibilityClient(true));
       } else {
-        const opening =
-          command.type === "open" || command.type === "new-run" || command.type === "retry-access";
+        const opening = command.type === "open" || command.type === "retry-access";
         if (opening) {
           const view = session.snapshot.view.kind;
           if (

@@ -29,7 +29,6 @@ export function parseCommand(value: unknown): UiCommand {
     case "open":
     case "collapse":
     case "retry-access":
-    case "new-run":
     case "quit":
     case "request-access":
     case "microphone-failed":
@@ -38,6 +37,7 @@ export function parseCommand(value: unknown): UiCommand {
       return { type: input.type, text: string(input.text, MAX_COMMAND_LENGTH).trim() };
     case "stop":
     case "pause":
+    case "dismiss":
       return { type: input.type, runId: string(input.runId) };
     case "steer":
       return {

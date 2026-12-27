@@ -48,7 +48,7 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
   const activity = useHeldActivity(state?.view.kind === "acting" ? state.view.activity : null);
 
   const collapse = useCallback(() => void send({ type: "collapse" }), [send]);
-  const reading = useResultDismiss(state?.view.kind === "result", collapse);
+  const reading = useResultDismiss(state?.view.kind === "result" ? state.view.runId : null, send);
   const microphoneFailed = useCallback(() => void send({ type: "microphone-failed" }), [send]);
   const level = useMicrophone(bridge, state?.microphone === "on", microphoneFailed);
   const drag = useDrag(bridge);

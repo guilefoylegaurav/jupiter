@@ -23,9 +23,10 @@ import { isStop, replyTo, UNHEARD, type RunTurn, type SpokenReply } from "./spok
 /** Long enough to read; it must not hide a run's status or stay beside the resting bubble. */
 const VOICE_ISSUE_MS = 15_000;
 /**
- * A new card listens only after this long and then a quiet gap: chunks still queued from the
- * renderer were spoken before it appeared, and speech spanning the start is dropped whole, so
- * the end of "don't allow" cannot approve. Too short to matter: the card must be read first.
+ * A new card, or a result, listens only after this long and then a quiet gap: chunks still
+ * queued from the renderer were spoken before it appeared, and speech spanning the start is
+ * dropped whole, so the end of "don't allow" cannot approve, and the end of a steer said as
+ * the run finished cannot start a new run. Too short to matter: the card must be read first.
  */
 const CARD_ARMING_MS = 500;
 const CARD_QUIET_MS = 300;
@@ -64,7 +65,7 @@ type PendingQuestion = {
   settle: (answer: Answer) => void;
 };
 
-/** A spoken request needs the wake word; everything said during a run does not. */
+/** A spoken request needs the wake word, except on a result; nothing said in a run does. */
 type Turn = { kind: "request" } | RunTurn;
 type Expected = { trigger: Trigger; turn: Turn };
 
@@ -88,7 +89,7 @@ export class OverlaySession {
   /** The decision audio is being collected for; a change forgets everything heard. */
   private heardFor: string | null = null;
   private heardSince = 0;
-  /** A card's listening has passed its arming wait. */
+  /** A card's or result's listening has passed its arming wait. */
   private armed = false;
   /** Words from a finished turn, kept because the user went on talking about the same thing. */
   private earlier: { key: string; text: string } | null = null;
@@ -151,6 +152,12 @@ export class OverlaySession {
       pending.settle(command.answer);
       return;
     }
+    if (command.type === "dismiss") {
+      // A late timer or click must not cancel the request spoken after this result.
+      const { view } = this.state;
+      if (view.kind === "result" && view.runId === command.runId) this.toRest();
+      return;
+    }
     if (command.type === "microphone-failed") {
       this.stopMicrophone("The microphone isn’t available. Check it, then restart Jupiter.");
       return;
@@ -159,7 +166,6 @@ export class OverlaySession {
 
     switch (command.type) {
       case "open":
-      case "new-run":
         if (this.state.view.kind === "input") throw new Error("Command input is already open.");
         if (this.state.view.kind === "listening") throw new Error("Cancel listening first.");
         await this.openInput({ kind: "input", draft: "" });
@@ -264,6 +270,10 @@ export class OverlaySession {
     return helper;
   }
 
+  /**
+   * Also how a result is dismissed. A run's history, inventory references, selection and
+   * allowances ended with its loop and runner; this drops what the session kept beside them.
+   */
   private toRest(voiceIssue: string | null = null): void {
     this.contextStop?.abort();
     this.focusHint = null;
@@ -277,6 +287,7 @@ export class OverlaySession {
       voiceIssue,
       preparingContext: false,
       desktopReady: false,
+      inputTokens: null,
     });
   }
 
@@ -371,7 +382,8 @@ export class OverlaySession {
       this.voice.reset();
     }
     if (!expected) return;
-    const card = expected.turn.kind === "answer" || expected.turn.kind === "approval";
+    // A card, or the result's new request, starts on sound alone; an interruption must not wait.
+    const card = expected.trigger === "speech" && expected.turn.kind !== "steer";
     if (card && !this.armed) {
       this.voice.push(chunk, "hold");
       this.armed =
@@ -381,17 +393,22 @@ export class OverlaySession {
     this.voice.push(chunk, expected.trigger);
   }
 
-  /** What speech would be for now. Only rest needs the wake word. */
+  /**
+   * What speech would be for now. Only rest needs the wake word: anything said to a result
+   * is a new request. Both keep the "request" key, so listening that began on the result
+   * goes on when the result gives way to the listening view.
+   */
   private expected(): Expected | null {
     const { view } = this.state;
-    const speech = (turn: RunTurn): Expected => ({ trigger: "speech", turn });
+    const speech = (turn: Turn): Expected => ({ trigger: "speech", turn });
     const pause = this.pauseNumber;
     switch (view.kind) {
       case "rest":
-      case "result":
         return this.run || this.contextWork
           ? null
           : { trigger: "wake-word", turn: { kind: "request" } };
+      case "result":
+        return this.run || this.contextWork ? null : speech({ kind: "request" });
       case "listening":
         return { trigger: "wake-word", turn: { kind: "request" } };
       case "acting":
@@ -761,6 +778,7 @@ export class OverlaySession {
         : `${describe(error)}${failureSuffix(run)}`;
       return {
         kind: "result",
+        runId: run.id,
         outcome: run.uncertain ? "uncertain" : run.stop.signal.aborted ? "stopped" : "failed",
         target: targetForUi(run),
         message,
@@ -918,6 +936,7 @@ function resultView(run: ActiveRun, end: TaskEnd): ResultView {
   if (end.status === "stopped") {
     return {
       kind: "result",
+      runId: run.id,
       outcome: run.uncertain ? "uncertain" : "stopped",
       message: stoppedMessage(run),
       target: targetForUi(run),
@@ -925,6 +944,7 @@ function resultView(run: ActiveRun, end: TaskEnd): ResultView {
   }
   return {
     kind: "result",
+    runId: run.id,
     outcome: end.status === "failed" ? "failed" : end.outcome,
     message: end.status === "failed" ? end.reason : end.summary,
     target: targetForUi(run),

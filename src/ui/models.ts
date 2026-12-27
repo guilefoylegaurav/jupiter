@@ -99,6 +99,8 @@ export type UiView =
     })
   | {
       kind: "result";
+      /** The run it reports; dismissing names it, so a late dismissal hides nothing newer. */
+      runId: string;
       outcome: ResultOutcome;
       message: string;
       target: UiTarget | null;
@@ -123,7 +125,7 @@ export type UiState = {
 };
 
 export type UiCommand =
-  | { type: "open" | "collapse" | "retry-access" | "new-run" }
+  | { type: "open" | "collapse" | "retry-access" }
   /** Internal renderer-failure shutdown; no user-facing Quit control. */
   | { type: "quit" }
   | { type: "request-access" }
@@ -131,6 +133,8 @@ export type UiCommand =
   | { type: "microphone-failed" }
   | { type: "submit"; text: string }
   | { type: "stop" | "pause"; runId: string }
+  /** Goes to rest only while that run's result still shows; otherwise does nothing. */
+  | { type: "dismiss"; runId: string }
   /** Null carries on with the same task. */
   | { type: "steer"; runId: string; text: string | null }
   | { type: "approve"; runId: string; approvalId: string; choice: ApprovalChoice }
