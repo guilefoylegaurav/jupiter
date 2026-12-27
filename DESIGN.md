@@ -27,7 +27,7 @@
 | Rest         | Round bubble       | Slowly turning planet on white, context ring; tap opens input |
 | Input: voice | Round bubble       | Microphone-driven wave, live transcript, Cancel beside it |
 | Input: text  | Rounded box        | Labeled text field, Send, and Cancel                     |
-| Acting       | Round animated orb | Fast-spinning planet, day/night sweep, action label, Stop |
+| Acting       | Round animated orb | Fast-spinning planet, bubble fading white↔black, action label, Stop |
 | Paused       | Rounded box        | Text field for a new instruction, Resume, and Stop       |
 | Question     | Rounded box        | The agent's question, answer field, options, Skip, Stop  |
 | Display      | Rounded box        | Result, approval, question, stopped state, or error      |
@@ -36,7 +36,7 @@
 
 ## Q: How does the bubble morph and animate?
 
-**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. While a run is active, an arc circles the bubble's edge; the separate dotted context ring is never animated. At rest the planet's bands drift slowly (a 50 s loop) and its swirls turn every 14 s; while a run is active, thinking included, bands loop every 3.2 s and swirls every 1.6 s, and the bubble behind the planet is split white (day) and black (night) by a line that sweeps round every 4.8 s. While the model is thinking the status bubble is hidden. Reduced motion shows a still planet. The bubble is 56 px and panels are 380 px wide; a result is as tall as its text, up to 560 px, and scrolls only beyond that.
+**A:** Keep one React surface mounted. Use Motion layout transitions for the circle-to-box transformation and transform/opacity for content transitions. While a run is active, an arc circles the bubble's edge; the separate dotted context ring is never animated. The planet spins about its vertical axis like a sphere: band edges, spiral swirls and the Great Red Spot travel sideways, fastest at the centre, squeezed and slowing towards the edge, and disappear round the back; the shading stays fixed. At rest one rotation takes 22 s and each swirl turns in place every 4 s; while a run is active, thinking included, a rotation takes 3 s and swirls turn every 1.2 s, the speed easing smoothly (within about 2 s) without a jump, and the whole bubble behind the planet fades white → black → white every 6 s. While the model is thinking the status bubble is hidden. Reduced motion shows a still planet. The bubble is 56 px and panels are 380 px wide; a result is as tall as its text, up to 560 px, and scrolls only beyond that.
 
 **Flow:** Fade old content -> transform the anchored surface -> reveal new content. Reduced motion removes rotation and spatial transitions without hiding status or controls. Animation completion never gates permission, execution, or Stop.
 
