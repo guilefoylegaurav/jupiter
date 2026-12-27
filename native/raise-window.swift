@@ -1,6 +1,7 @@
 // Brings one known window to the front (front), also gives it a full-screen desktop of its own
 // where the app allows it (fill), or takes it out of full screen again (leave). No window contents
-// are read and no input is delivered. Usage: raise-window front|fill|leave <pid> <windowId>.
+// are read and no input is delivered; check only answers whether the window is in front already.
+// Usage: raise-window front|fill|leave|check <pid> <windowId>.
 // Answers one JSON line.
 import AppKit
 import ApplicationServices
@@ -148,7 +149,27 @@ func fillScreen(_ window: AXUIElement, _ id: CGWindowID) -> String {
     return setFullScreen(window, true) && settle(id, within: fullScreenTimeout) ? "entered" : "failed"
 }
 
+/// Whether the window is already in front: its app is active and, on the desktop showing now, it
+/// is the app's topmost ordinary window. Changes nothing, so it needs no accessibility access.
+func check(pid: pid_t, window id: CGWindowID) -> [String: Any] {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        return ["front": false, "reason": "not_active"]
+    }
+    // Front to back, and only windows on the desktops showing now. Ordinary windows are layer 0.
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    let top = list.first {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid
+            && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+    }
+    guard let topID = (top?[kCGWindowNumber as String] as? NSNumber)?.uint32Value else {
+        return ["front": false, "reason": "not_on_screen"]
+    }
+    return topID == id ? ["front": true] : ["front": false, "reason": "not_top"]
+}
+
 func reply(_ command: String, pid: pid_t, window id: CGWindowID) -> [String: Any] {
+    if command == "check" { return check(pid: pid, window: id) }
     guard AXIsProcessTrusted() else { return ["front": false, "reason": "permission"] }
     guard let running = NSRunningApplication(processIdentifier: pid) else {
         return ["front": false, "reason": "app_closed"]
@@ -165,7 +186,7 @@ func reply(_ command: String, pid: pid_t, window id: CGWindowID) -> [String: Any
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 4, ["front", "fill", "leave"].contains(arguments[1]),
+guard arguments.count == 4, ["front", "fill", "leave", "check"].contains(arguments[1]),
       let pid = pid_t(arguments[2]), pid > 0,
       let id = CGWindowID(arguments[3]), id > 0 else { exit(2) }
 // A timeout on just the application element does not cover the windows and remote tokens.

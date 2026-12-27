@@ -7,7 +7,7 @@ import { WakeWord } from "./wake-word.js";
 
 const SPEECH_START_MS = 200;
 /** Silence that ends a request; shorter feels quicker but cuts off a user who pauses to think. */
-const REQUEST_PAUSE_MS = 1_000;
+const REQUEST_PAUSE_MS = 500;
 const NO_SPEECH_MS = 6_000;
 const LONGEST_REQUEST_MS = 60_000;
 

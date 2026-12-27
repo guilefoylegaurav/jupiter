@@ -14,6 +14,7 @@ import type { Activity } from "../ui/models.js";
 import { discoverDesktop } from "./inventory.js";
 import type { DesktopProgress, DesktopWindow, FocusHint, Inventory } from "./models.js";
 import { openApp, type OpenedApp } from "./opener.js";
+import { windowInFront } from "./raise.js";
 import { WindowStage } from "./stage.js";
 import { TargetChangedError, validateApplication, validateTarget } from "./targets.js";
 import { DESKTOP_TOOLS, isDesktopTool, parseDesktopAction } from "./tools.js";
@@ -36,7 +37,7 @@ type Selection = {
   target: DesktopWindow;
   runner: HelperRunner;
   generation: number;
-  /** Brought to the front when selected; again after a refresh, since the user may switch away. */
+  /** Brought to the front when selected; again after a refresh that finds it no longer in front. */
   raised: boolean;
 };
 
@@ -106,13 +107,18 @@ export class DesktopRunner implements ActionRunner {
     return `${inventory}\n\nKestrel selected the window that was in front when the user asked. If the task needs another window, select it instead.\n${selected}`;
   }
 
-  /** The user may have switched apps or closed the window, so it is checked and raised again. */
+  /**
+   * The user may have switched apps or closed the window, so it is checked, and raised again
+   * before the next input unless it is still in front.
+   */
   async refresh(signal: AbortSignal): Promise<string> {
     const active = this.active;
     if (!active) return "No window is selected.";
     active.raised = false;
     try {
-      await validateApplication(this.options.helper, active.target, signal);
+      const app = await validateApplication(this.options.helper, active.target, signal);
+      active.raised = app.frontmost && (await this.isFrontWindow(active.target, signal));
+      if (active.raised) this.stage.inFront(active.target);
       return await active.runner.refresh(signal);
     } catch (error) {
       signal.throwIfAborted();
@@ -178,6 +184,33 @@ export class DesktopRunner implements ActionRunner {
     return [...notes, ...this.stage.finish()];
   }
 
+  /**
+   * Whether the window is still in front on the desktop showing now: its app is active and it is
+   * the app's topmost window there. No answer means not known to be in front, so it is raised.
+   */
+  private async isFrontWindow(target: DesktopWindow, signal: AbortSignal): Promise<boolean> {
+    const front = await windowInFront(target);
+    signal.throwIfAborted();
+    return front.front;
+  }
+
+  /**
+   * Raising a window already in front changes nothing but takes 0.5 to 1 s, and it is the usual
+   * case for the window selected at the start. Any doubt in the check means raising it.
+   */
+  private async raiseUnlessInFront(
+    target: DesktopWindow,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (!(await this.isFrontWindow(target, signal))) return this.bringForward(target, signal);
+    this.stage.inFront(target);
+    this.options.trace?.({
+      type: "window.in_front",
+      data: { pid: target.pid, window: target.window },
+    });
+    return null;
+  }
+
   /** Returns what the model should know about it, if anything. */
   private async bringForward(target: DesktopWindow, signal: AbortSignal): Promise<string | null> {
     this.progress("selecting", { kind: "switching", app: target.app });
@@ -232,7 +265,7 @@ export class DesktopRunner implements ActionRunner {
     // Raised before the read, so the window text shows the layout that input will meet. A window
     // moved aside stays out of the user's way.
     const aside = this.state.aside.has(target.window);
-    const note = aside ? null : await this.bringForward(target, signal);
+    const note = aside ? null : await this.raiseUnlessInFront(target, signal);
     const runner = new HelperRunner({
       helper: this.options.helper,
       target,

@@ -30,6 +30,11 @@ export class WindowStage {
     }
   }
 
+  /** The window was found in front without raising it, so its app is no longer in the background. */
+  inFront(target: DesktopWindow): void {
+    this.hidden.delete(target.app);
+  }
+
   /** Call once however the run ended. */
   finish(): string[] {
     return [...this.hidden].map(
