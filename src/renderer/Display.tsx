@@ -152,7 +152,7 @@ function Contents({ request: { step, contents } }: { request: ApprovalRequest })
     <>
       {replaces && <p className="decision-label">In the field now, will be lost</p>}
       {replaces && contents.length === 0 && (
-        <p className="decision-draft">Kestrel can’t show this field’s current text here.</p>
+        <p className="decision-draft">Jupiter can’t show this field’s current text here.</p>
       )}
       {contents.map((content, index) => {
         const note = contentNote(content, step);

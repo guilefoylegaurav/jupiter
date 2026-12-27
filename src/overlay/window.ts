@@ -11,6 +11,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 
+import { setting } from "../env.js";
 import { DEFAULT_GEMINI_MODEL } from "../model/gemini.js";
 import { parsePermissionMode } from "../policy/decide.js";
 import { UI_CHANNELS } from "../ui/channels.js";
@@ -42,14 +43,14 @@ export async function startOverlay(): Promise<void> {
     focusable: false,
     acceptFirstMouse: true,
     type: "panel",
-    title: "Kestrel",
+    title: "Jupiter",
     webPreferences: {
       preload: fileURLToPath(new URL("../preload.cjs", import.meta.url)),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
       webSecurity: true,
-      partition: "kestrel-overlay",
+      partition: "jupiter-overlay",
     },
   });
   overlay = window;
@@ -63,8 +64,8 @@ export async function startOverlay(): Promise<void> {
   const rendererURL = pathToFileURL(rendererPath).href;
   const session = new OverlaySession({
     apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? "",
-    model: process.env.KESTREL_MODEL ?? DEFAULT_GEMINI_MODEL,
-    mode: parsePermissionMode(process.env.KESTREL_APPROVAL_MODE),
+    model: setting("MODEL") ?? DEFAULT_GEMINI_MODEL,
+    mode: parsePermissionMode(setting("APPROVAL_MODE")),
     allowMicrophone: () => systemPreferences.askForMediaAccess("microphone"),
     onChange: (state) => {
       if (!window.isDestroyed()) {
@@ -201,7 +202,7 @@ function registerBridge(
         try {
           await session.command(command);
         } finally {
-          // Capture settles before Kestrel may take keyboard focus. A cancelled open
+          // Capture settles before Jupiter may take keyboard focus. A cancelled open
           // must not bring the panel back or steal focus when its probe finishes.
           if (
             opening &&

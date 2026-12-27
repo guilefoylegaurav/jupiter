@@ -33,7 +33,7 @@ export class Steering {
   }
 
   request(): void {
-    if (this.closed) throw new Error("Kestrel is already finishing this run.");
+    if (this.closed) throw new Error("Jupiter is already finishing this run.");
     if (this.pause) return;
     let give: Pause["give"] = () => undefined;
     const answer = new Promise<string | null>((resolve) => {

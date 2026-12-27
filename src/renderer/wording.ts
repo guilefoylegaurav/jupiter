@@ -194,12 +194,12 @@ export function contentNote(content: ApprovalContent, step: ApprovalStep): strin
   const [origin, clipped] =
     step.kind === "replace"
       ? [
-          "Kestrel didn’t type all of this in this run.",
-          "The app shows Kestrel only the start of this text, but all of it will be lost.",
+          "Jupiter didn’t type all of this in this run.",
+          "The app shows Jupiter only the start of this text, but all of it will be lost.",
         ]
       : [
-          "Kestrel didn’t type all of this in this run. Check it first.",
-          "The app shows Kestrel only the start of this text.",
+          "Jupiter didn’t type all of this in this run. Check it first.",
+          "The app shows Jupiter only the start of this text.",
         ];
   const notes = [content.typedThisRun ? "" : origin, content.clipped ? clipped : ""].filter(
     Boolean,
@@ -221,6 +221,6 @@ export function concernText(request: ApprovalRequest): string {
     case "security":
       return `${request.reason} This always needs your approval.`;
     case "unclear":
-      return `Kestrel can’t tell what this does. ${request.reason}`;
+      return `Jupiter can’t tell what this does. ${request.reason}`;
   }
 }

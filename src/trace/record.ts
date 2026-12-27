@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { finished } from "node:stream/promises";
 
 import type { LoopEvent, TaskEnd } from "../agent/models.js";
+import { setting } from "../env.js";
 import type { TraceEvent } from "./models.js";
 
 /** Bound diagnostic buffering rather than slowing input/cancellation behind a disk write. */
@@ -34,14 +35,14 @@ export class RunTrace {
     request: string;
     runId?: string;
   }): Promise<RunTrace | null> {
-    if (process.env.KESTREL_TRACE !== "1") return null;
+    if (setting("TRACE") !== "1") return null;
     try {
-      const directory = resolve(process.env.KESTREL_TRACE_DIR ?? ".kestrel-traces");
+      const directory = resolve(setting("TRACE_DIR") ?? ".jupiter-traces");
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const runId = options.runId ?? randomUUID();
       const path = resolve(directory, `${Date.now().toString()}-${runId}.jsonl`);
       const stream = createWriteStream(path, { flags: "wx", mode: 0o600 });
-      const trace = new RunTrace(path, stream, process.env.KESTREL_TRACE_CONTENT === "1");
+      const trace = new RunTrace(path, stream, setting("TRACE_CONTENT") === "1");
       await new Promise<void>((accept, reject) => {
         stream.once("open", () => {
           accept();
@@ -59,14 +60,14 @@ export class RunTrace {
         },
         content: { request: options.request },
       });
-      console.log(`Kestrel trace: ${path}`);
+      console.log(`Jupiter trace: ${path}`);
       if (trace.captureContent)
         console.warn(
           "Trace content capture is ON: files may contain private screen and typed text.",
         );
       return trace;
     } catch {
-      console.warn("Kestrel trace could not be opened; the run will continue without it.");
+      console.warn("Jupiter trace could not be opened; the run will continue without it.");
       return null;
     }
   }
@@ -132,6 +133,6 @@ export class RunTrace {
   private disable(reason: string): void {
     if (this.disabled) return;
     this.disabled = true;
-    console.warn(`Kestrel trace incomplete: ${reason}.`);
+    console.warn(`Jupiter trace incomplete: ${reason}.`);
   }
 }

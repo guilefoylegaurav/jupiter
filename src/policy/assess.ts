@@ -66,7 +66,7 @@ export function assess(input: ActInput, snapshot: WindowSnapshot, app: string): 
   const target = input.id
     ? snapshot.nodes.find((node) => node.id === input.id && !node.dup)
     : undefined;
-  if (!target) return unclear("Kestrel didn’t see where this input would go.");
+  if (!target) return unclear("Jupiter didn’t see where this input would go.");
   return assessTarget(input, target, snapshot, app);
 }
 
@@ -138,7 +138,7 @@ function assessTarget(
   }
   if (input.op === "paste") return assessTyping(context);
   if (input.op === "type") {
-    if (editorSurface) return unclear("This editing area doesn’t show its text to Kestrel.");
+    if (editorSurface) return unclear("This editing area doesn’t show its text to Jupiter.");
     return input.text.includes("\n") ? assessMultiline(context) : assessTyping(context);
   }
   if (input.op === "key" && SUBMISSION.includes(input.combo.toLowerCase())) {

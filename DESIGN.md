@@ -1,8 +1,8 @@
-# Kestrel: floating UI design Q&A
+# Jupiter: floating UI design Q&A
 
 ## Q: What does this document describe?
 
-**A:** The design for Kestrel's floating macOS interface, requested on 2026-12-20 and simplified on 2026-12-21. The typed overlay now gives the agent desktop metadata and guarded selection of running windows, with optional current-window context before text focus. There is no window picker, model label, Quit control, or "A fresh start" caption. Real-model development-overlay routing, a disposable cross-app native edit, app-scoped approval/denial, Stop, themes, and reduced-motion layout were checked. Permission attribution and scoped access from the user's own launch remain unverified.
+**A:** The design for Jupiter's floating macOS interface, requested on 2026-12-20 and simplified on 2026-12-21. The typed overlay now gives the agent desktop metadata and guarded selection of running windows, with optional current-window context before text focus. There is no window picker, model label, Quit control, or "A fresh start" caption. Real-model development-overlay routing, a disposable cross-app native edit, app-scoped approval/denial, Stop, themes, and reduced-motion layout were checked. Permission attribution and scoped access from the user's own launch remain unverified.
 
 **Flow:** Build the floating surface -> connect the existing agent -> verify a disposable real-app task -> add actual voice separately.
 
@@ -16,7 +16,7 @@
 
 **A:** A compact desktop utility with Omarchy/Linux-inspired restraint, not a Linux port or a chat dashboard. Use opaque surfaces, crisp borders, subtle shadows, one jade-teal accent, system sans-serif text, and system monospace for small numerical details. Support system light/dark appearance through semantic CSS variables. Exact colors remain adjustable; the Stitch exports are reference material, not production code or approved tokens.
 
-**Example:** A quiet charcoal circle with an upward-chevron mark and a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel. The upward chevron is Kestrel's mark in the bubble, Acting state, and expanded header; do not substitute a feather or bird icon.
+**Example:** A quiet charcoal circle with an upward-chevron mark and a fine context ring, rather than a rainbow orb, neon glow, or permanently open chat panel. The upward chevron is Jupiter's mark in the bubble, Acting state, and expanded header; do not substitute a feather or bird icon.
 
 ## Q: What are the four visual states?
 
@@ -24,7 +24,7 @@
 
 | State        | Surface            | Controls and content                                     |
 | ------------ | ------------------ | -------------------------------------------------------- |
-| Rest         | Round bubble       | Kestrel mark and outer context ring; tapping opens input |
+| Rest         | Round bubble       | Jupiter mark and outer context ring; tapping opens input |
 | Input: voice | Round bubble       | Microphone-driven wave, live transcript, Cancel beside it |
 | Input: text  | Rounded box        | Labeled text field, Send, and Cancel                     |
 | Acting       | Round animated orb | Current action label and visible Stop beside it          |
@@ -48,9 +48,9 @@
 
 ## Q: How do dragging, focus, and click-through work?
 
-**A:** Drag the bubble itself, also during a run, or an open panel's header. A press that moves less than 4 px is a click. This is not a native drag region, because macOS would swallow the bubble's clicks: the renderer reports the gesture and main moves the window. Status updates must not steal keyboard focus. Keep the selected target independent of Kestrel's own focus. Transparent native regions can block other apps: keep bounds tight and explicitly verify unused-area hit handling; CSS `pointer-events: none` does not provide native click-through.
+**A:** Drag the bubble itself, also during a run, or an open panel's header. A press that moves less than 4 px is a click. This is not a native drag region, because macOS would swallow the bubble's clicks: the renderer reports the gesture and main moves the window. Status updates must not steal keyboard focus. Keep the selected target independent of Jupiter's own focus. Transparent native regions can block other apps: keep bounds tight and explicitly verify unused-area hit handling; CSS `pointer-events: none` does not provide native click-through.
 
-**Example:** Dragging moves the overlay; clicking Stop cancels work instead of dragging it. Clicking Kestrel does not make Kestrel the agent's target.
+**Example:** Dragging moves the overlay; clicking Stop cancels work instead of dragging it. Clicking Jupiter does not make Jupiter the agent's target.
 
 ## Q: Who owns each kind of state?
 
@@ -84,7 +84,7 @@
 
 ## Q: How do permissions appear?
 
-**A:** UI runs use an on-screen pending decision. Routine navigation/editing proceeds without a card; detected changes ask in the default Ask mode and proceed under `KESTREL_APPROVAL_MODE=auto`. Unclear actions and detected terminal/security changes always require one-time confirmation. The bubble shows the proposed input, target, the text that would be sent (marked when Kestrel did not type all of it in this run), and reason with policy-owned choices: Allow once, Deny, and (only for detected changes) Allow detected changes for this run. Protected payment, credential, and access-grant steps are refused for user handover; interactive handover/resume is not implemented. Each pending decision settles once; Stop, shutdown, or renderer loss cancels it. A pending decision is never automatically approved.
+**A:** UI runs use an on-screen pending decision. Routine navigation/editing proceeds without a card; detected changes ask in the default Ask mode and proceed under `JUPITER_APPROVAL_MODE=auto`. Unclear actions and detected terminal/security changes always require one-time confirmation. The bubble shows the proposed input, target, the text that would be sent (marked when Jupiter did not type all of it in this run), and reason with policy-owned choices: Allow once, Deny, and (only for detected changes) Allow detected changes for this run. Protected payment, credential, and access-grant steps are refused for user handover; interactive handover/resume is not implemented. Each pending decision settles once; Stop, shutdown, or renderer loss cancels it. A pending decision is never automatically approved.
 
 **Flow:** Assess fresh observed input -> apply mode -> decision box only when needed -> validated response -> re-read and reject changed approval context -> helper validates target -> input delivered or rejected. Classification is heuristic; neither the model nor a page can change the policy.
 
@@ -102,13 +102,13 @@
 
 ## Q: How does a user change a run's instructions midway?
 
-**A:** Pause sits beside Stop during a run, and an approval card offers "Change something". Pausing cuts the current model reply, lets an input already sent finish, and drops one that is not. The box shows "Pausing…" until nothing is running and only then takes the keyboard. Send adds the text to the same conversation as the user's newest instruction; Resume carries on with the same task; Stop ends the run. Before the next request Kestrel re-reads the selected window and raises it again before its next input. Escape does nothing here and there is no close button, so a run is neither ended nor restarted by accident. An instruction is never an approval. Pause is unavailable while stopping and while the closing summary is written.
+**A:** Pause sits beside Stop during a run, and an approval card offers "Change something". Pausing cuts the current model reply, lets an input already sent finish, and drops one that is not. The box shows "Pausing…" until nothing is running and only then takes the keyboard. Send adds the text to the same conversation as the user's newest instruction; Resume carries on with the same task; Stop ends the run. Before the next request Jupiter re-reads the selected window and raises it again before its next input. Escape does nothing here and there is no close button, so a run is neither ended nor restarted by accident. An instruction is never an approval. Pause is unavailable while stopping and while the closing summary is written.
 
 **Flow:** Card "Send 'See you Friday'?" -> Change something -> nothing sent -> "Say Saturday" -> text corrected -> a new card asks again.
 
 ## Q: How does the agent ask the user something?
 
-**A:** With the `ask_user` tool, only when the task leaves out something that matters (a recipient, what to buy, which of several items, what a message says) and the window cannot answer it. Only the user can know some things, like who "my best friend" is; the agent asks about those instead of searching other apps. The card shows the question as the field's label, up to four one-click options, Skip and Stop, and takes the keyboard because nothing runs meanwhile. The answer becomes the call's own result in the same conversation, and Kestrel re-reads the window first. The model stream is closed before the card opens, and anything planned after the question is dropped. A question has no time limit; Stop ends it; Escape does nothing. An answer is never approval. Kestrel refuses, without showing them, questions about passwords, codes or card numbers, repeats, and any beyond three per run. Sign-in hand-overs are out of scope. The terminal flow cannot ask.
+**A:** With the `ask_user` tool, only when the task leaves out something that matters (a recipient, what to buy, which of several items, what a message says) and the window cannot answer it. Only the user can know some things, like who "my best friend" is; the agent asks about those instead of searching other apps. The card shows the question as the field's label, up to four one-click options, Skip and Stop, and takes the keyboard because nothing runs meanwhile. The answer becomes the call's own result in the same conversation, and Jupiter re-reads the window first. The model stream is closed before the card opens, and anything planned after the question is dropped. A question has no time limit; Stop ends it; Escape does nothing. An answer is never approval. Jupiter refuses, without showing them, questions about passwords, codes or card numbers, repeats, and any beyond three per run. Sign-in hand-overs are out of scope. The terminal flow cannot ask.
 
 **Flow:** "Multiply 17 by the number I'm thinking of" -> card "What number are you thinking of?" -> "23" -> 17 × 23 = 391. Skip -> the agent chooses and says so ("I chose 1").
 

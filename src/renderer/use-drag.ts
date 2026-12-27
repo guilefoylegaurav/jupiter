@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 
-import type { DragRequest, KestrelBridge } from "../ui/models.js";
+import type { DragRequest, JupiterBridge } from "../ui/models.js";
 
 /** A press that travels less than this is still a click. */
 const DRAG_THRESHOLD_PX = 4;
@@ -9,7 +9,7 @@ const DRAG_THRESHOLD_PX = 4;
  * Moves the overlay from a control that must also stay clickable; a native drag region would
  * swallow its clicks. Main reads the cursor and owns the position; this only reports the gesture.
  */
-export function useDrag(bridge: KestrelBridge) {
+export function useDrag(bridge: JupiterBridge) {
   const dragged = useRef(false);
   const release = useRef<(() => void) | null>(null);
 

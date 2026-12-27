@@ -93,9 +93,9 @@ type Delivered = {
 };
 
 const PAGE_NOT_READY = {
-  loading: "The page was still loading when Kestrel stopped waiting.",
+  loading: "The page was still loading when Jupiter stopped waiting.",
   unsettled:
-    "Kestrel could not confirm that the new page finished loading; it may still be on its way.",
+    "Jupiter could not confirm that the new page finished loading; it may still be on its way.",
 } as const;
 
 /**

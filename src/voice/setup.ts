@@ -45,7 +45,7 @@ async function setup(): Promise<void> {
     console.log(`Voice models are already in ${MODEL_DIR}`);
     return;
   }
-  const work = await mkdtemp(join(tmpdir(), "kestrel-voice-"));
+  const work = await mkdtemp(join(tmpdir(), "jupiter-voice-"));
   try {
     const archive = join(work, "recognizer.tar.bz2");
     await download(`${RELEASES}/asr-models/${RECOGNIZER}.tar.bz2`, archive, RECOGNIZER_SHA256);

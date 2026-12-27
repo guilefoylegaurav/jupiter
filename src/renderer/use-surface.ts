@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 
-import type { Corner, KestrelBridge, SurfaceSize } from "../ui/models.js";
+import type { Corner, JupiterBridge, SurfaceSize } from "../ui/models.js";
 
 export const SURFACE_MORPH_SECONDS = 0.26;
 const BOUNDS_RELEASE_DELAY_MS = SURFACE_MORPH_SECONDS * 1000 + 100;
 
 /** A presentation handshake: native bounds grow first and shrink after the morph. */
-export function useSurface(bridge: KestrelBridge, desired: SurfaceSize) {
+export function useSurface(bridge: JupiterBridge, desired: SurfaceSize) {
   const [size, setSize] = useState<SurfaceSize>("compact");
   const [corner, setCorner] = useState<Corner>({ x: "right", y: "bottom" });
   const [error, setError] = useState<string | null>(null);

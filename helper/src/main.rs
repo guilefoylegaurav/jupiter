@@ -1,4 +1,4 @@
-//! `kestrel-helper`: a long-running process that speaks JSON lines on stdin and
+//! `jupiter-helper`: a long-running process that speaks JSON lines on stdin and
 //! stdout and drives `hush_macos::MacPlatform` through `hush_core::Platform`.
 //!
 //! It reads windows *before* Hush folds them into an outline (`View::build`)

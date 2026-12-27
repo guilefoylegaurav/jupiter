@@ -1,6 +1,6 @@
 /**
  * The Gemini model client, through the AI SDK. The only module that imports a provider.
- * The tools have no `execute`, so the SDK stops after one reply and Kestrel runs each call.
+ * The tools have no `execute`, so the SDK stops after one reply and Jupiter runs each call.
  */
 
 import { createGoogleGenerativeAI } from "@ai-sdk/google";

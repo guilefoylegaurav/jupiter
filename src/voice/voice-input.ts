@@ -10,7 +10,7 @@ import {
 } from "./models.js";
 import { Transcriber } from "./transcriber.js";
 
-const VOCABULARY = ["Kestrel"];
+const VOCABULARY = ["Jupiter"];
 const TRANSCRIPT_TIMEOUT_MS = 10_000;
 /** After silence an empty transcript is expected, so there is little to wait for. */
 const SILENCE_TIMEOUT_MS = 2_000;
@@ -54,7 +54,7 @@ export class VoiceInput {
         voice.handle(event);
       });
     } catch {
-      throw new Error("The voice engine couldn’t start. Run “npm install”, then restart Kestrel.");
+      throw new Error("The voice engine couldn’t start. Run “npm install”, then restart Jupiter.");
     }
     return voice;
   }
@@ -78,7 +78,7 @@ export class VoiceInput {
     return this.listener?.quietFor(ms) ?? false;
   }
 
-  /** Begins a turn without a trigger, for when Kestrel expects an answer right away. */
+  /** Begins a turn without a trigger, for when Jupiter expects an answer right away. */
   listenNow(): void {
     if (!this.turn) this.listener?.listenNow();
   }

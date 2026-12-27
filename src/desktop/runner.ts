@@ -104,7 +104,7 @@ export class DesktopRunner implements ActionRunner {
     // Rendered after the selection, so the inventory marks it, with the same references.
     const inventory = this.inventoryText(unavailable);
     if (selected === null) return inventory;
-    return `${inventory}\n\nKestrel selected the window that was in front when the user asked. If the task needs another window, select it instead.\n${selected}`;
+    return `${inventory}\n\nJupiter selected the window that was in front when the user asked. If the task needs another window, select it instead.\n${selected}`;
   }
 
   /**
@@ -218,7 +218,7 @@ export class DesktopRunner implements ActionRunner {
     // The helper delivers input differently to the app in front, so it must see the change.
     await validateApplication(this.options.helper, target, signal);
     if (raised.front) return null;
-    return `Kestrel could not bring this window to the front (${raised.reason}); it works on it in the background.`;
+    return `Jupiter could not bring this window to the front (${raised.reason}); it works on it in the background.`;
   }
 
   private async desktop(signal: AbortSignal): Promise<ActionResult> {

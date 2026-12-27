@@ -4,6 +4,7 @@ import { runTask } from "../agent/loop.js";
 import type { Answer, Asker, LoopEvent, TaskEnd } from "../agent/models.js";
 import { Steering } from "../agent/steering.js";
 import { DesktopRunner } from "../desktop/runner.js";
+import { setting } from "../env.js";
 import { HelperError } from "../helper/models.js";
 import { helperPath } from "../helper/path.js";
 import { HelperProcess } from "../helper/process.js";
@@ -116,7 +117,7 @@ export class OverlaySession {
   }
 
   async command(command: Exclude<UiCommand, { type: "quit" | "request-access" }>): Promise<void> {
-    if (this.shutdown.signal.aborted) throw new Error("Kestrel is closing.");
+    if (this.shutdown.signal.aborted) throw new Error("Jupiter is closing.");
     if (command.type === "stop") {
       if (this.run?.id !== command.runId) throw new Error("That run is no longer active.");
       this.stop();
@@ -218,7 +219,7 @@ export class OverlaySession {
     const run = this.run;
     const { view } = this.state;
     if (run?.id !== runId || view.kind !== "paused" || !view.ready) {
-      throw new Error("Kestrel is not paused.");
+      throw new Error("Jupiter is not paused.");
     }
     this.resumeRun(run, text);
   }
@@ -326,7 +327,7 @@ export class OverlaySession {
       });
       if (!(await this.options.allowMicrophone())) {
         throw new Error(
-          "macOS blocked the microphone. Allow it for Kestrel, or the app that started it, in Privacy & Security.",
+          "macOS blocked the microphone. Allow it for Jupiter, or the app that started it, in Privacy & Security.",
         );
       }
       this.shutdown.signal.throwIfAborted();
@@ -658,7 +659,7 @@ export class OverlaySession {
     if (kind !== "input" && kind !== "listening") throw new Error("Open a new run first.");
     if (this.state.preparingContext) throw new Error("Wait for desktop setup to finish.");
     if (!this.options.apiKey) {
-      throw new Error("Set GOOGLE_GENERATIVE_AI_API_KEY in .env, then restart Kestrel.");
+      throw new Error("Set GOOGLE_GENERATIVE_AI_API_KEY in .env, then restart Jupiter.");
     }
     const helper = this.helper;
     if (!this.state.desktopReady || !helper)
@@ -674,7 +675,7 @@ export class OverlaySession {
         mode: this.options.mode,
         ask: (request, signal) => this.ask(run)(request, signal),
         isPaused: () => steering.paused,
-        ...(process.env.KESTREL_TRACE === "1"
+        ...(setting("TRACE") === "1"
           ? { trace: (event: TraceEvent) => run.trace?.record(event) }
           : {}),
         onProgress: (progress) => {
@@ -960,9 +961,9 @@ const USER_FACING_SENTENCE = /^[A-Z][^\n]*[.!?]$/;
 function describe(error: unknown): string {
   if (error instanceof HelperError) {
     if (error.failure.source === "transport")
-      return "Kestrel lost contact with the app controller.";
+      return "Jupiter lost contact with the app controller.";
     if (error.failure.kind === "permission") {
-      return "macOS hasn’t allowed Kestrel to control this app.";
+      return "macOS hasn’t allowed Jupiter to control this app.";
     }
     return "The app controller couldn’t complete that step.";
   }

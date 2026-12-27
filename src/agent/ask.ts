@@ -10,7 +10,7 @@ import { parseAsk } from "./tools.js";
 
 /** Enough for a vague task; more would be nagging. */
 const QUESTION_LIMIT = 3;
-/** Backs up the prompt rule: Kestrel never collects these, whatever the model asks. */
+/** Backs up the prompt rule: Jupiter never collects these, whatever the model asks. */
 const SECRET =
   /\b(passwords?|passcodes?|pins?|one-time|verification codes?|security codes?|2fa|cvv|cvc|card numbers?)\b/i;
 
@@ -71,7 +71,7 @@ export async function askUser(call: ToolCall, asked: string[], deps: AskDeps): P
 
 function refuse(question: Question, asked: string[]): string | null {
   if (SECRET.test(question.message)) {
-    return "Kestrel never asks for passwords, codes or card numbers; those are the user's steps.";
+    return "Jupiter never asks for passwords, codes or card numbers; those are the user's steps.";
   }
   if (asked.includes(normalize(question.message))) return "you already asked this.";
   if (asked.length >= QUESTION_LIMIT)

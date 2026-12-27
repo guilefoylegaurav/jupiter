@@ -47,9 +47,9 @@ enum Resolution {
 }
 
 func resolve(_ query: String, excluding excludedPID: pid_t) -> Resolution {
-    let kestrel = NSRunningApplication(processIdentifier: excludedPID)
+    let jupiter = NSRunningApplication(processIdentifier: excludedPID)
     let apps = installedApps().filter {
-        $0.bundleId != kestrel?.bundleIdentifier && $0.url.standardized != kestrel?.bundleURL?.standardized
+        $0.bundleId != jupiter?.bundleIdentifier && $0.url.standardized != jupiter?.bundleURL?.standardized
     }
     let exact = apps.filter { $0.aliases.contains { $0.caseInsensitiveCompare(query) == .orderedSame } }
     let matches = exact.isEmpty

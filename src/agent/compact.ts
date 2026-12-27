@@ -22,7 +22,7 @@ const MIN_SAVED_SHARE = 0.5;
 /** Notes from the summarized part kept word for word; the summary carries the older ones. */
 const KEPT_NOTES = 3;
 
-const SUMMARY_PROMPT = `You write the working memory of Kestrel, an agent that operates Mac applications for a user. You get the older part of one run as a transcript. Your summary replaces it, and Kestrel continues from the summary. The user's messages and the steps after this part are kept separately, so do not repeat the user's messages, and do not assume that nothing happened since.
+const SUMMARY_PROMPT = `You write the working memory of Jupiter, an agent that operates Mac applications for a user. You get the older part of one run as a transcript. Your summary replaces it, and Jupiter continues from the summary. The user's messages and the steps after this part are kept separately, so do not repeat the user's messages, and do not assume that nothing happened since.
 
 Write plain text of at most 1,000 words, under these headings:
 - Done: what was carried out, and where.
@@ -160,7 +160,7 @@ function transcript(messages: readonly ModelMessage[], userWords: readonly UserW
         const answer = userWords.find((words) => words.index === index);
         return `RESULTS:\n${text}${answer ? `\n\nUSER:\n${answer.text}` : ""}`;
       }
-      return `${fromUser.has(index) ? "USER" : "KESTREL"}:\n${text}`;
+      return `${fromUser.has(index) ? "USER" : "JUPITER"}:\n${text}`;
     })
     .join("\n\n");
 }

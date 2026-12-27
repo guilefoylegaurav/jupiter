@@ -12,4 +12,5 @@ voice-models/
 # Local secrets (API keys).
 .env
 .playwright-mcp/
+.jupiter-traces/
 .kestrel-traces/

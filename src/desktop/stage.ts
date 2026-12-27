@@ -39,7 +39,7 @@ export class WindowStage {
   finish(): string[] {
     return [...this.hidden].map(
       (app) =>
-        `${app} could not be brought to the front, so Kestrel worked in it in the background.`,
+        `${app} could not be brought to the front, so Jupiter worked in it in the background.`,
     );
   }
 }

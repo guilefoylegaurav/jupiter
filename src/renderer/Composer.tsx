@@ -23,7 +23,7 @@ export function Composer({
     error ??
     state.issue?.message ??
     (!state.modelConfigured
-      ? "Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart Kestrel."
+      ? "Add GOOGLE_GENERATIVE_AI_API_KEY to .env and restart Jupiter."
       : null);
   const canSend = Boolean(
     draft.trim() && state.desktopReady && state.modelConfigured && !state.preparingContext,
@@ -75,7 +75,7 @@ export function Composer({
       )}
       <CommandField
         label="What would you like to do?"
-        placeholder="Describe a task for Kestrel…"
+        placeholder="Describe a task for Jupiter…"
         sendLabel="Send command"
         value={draft}
         canSend={canSend}

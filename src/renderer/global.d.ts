@@ -1,7 +1,7 @@
-import type { KestrelBridge } from "../ui/models.js";
+import type { JupiterBridge } from "../ui/models.js";
 
 declare global {
   interface Window {
-    kestrel?: KestrelBridge;
+    jupiter?: JupiterBridge;
   }
 }

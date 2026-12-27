@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 
-import type { KestrelBridge } from "../ui/models.js";
+import type { JupiterBridge } from "../ui/models.js";
 import { SAMPLE_RATE } from "../voice/models.js";
 import workletUrl from "./microphone-worklet.ts?worker&url";
 
@@ -12,7 +12,7 @@ const LEVEL_GAIN = 2.5;
  * Returns the current loudness, 0 to 1, for drawing only.
  */
 export function useMicrophone(
-  bridge: KestrelBridge,
+  bridge: JupiterBridge,
   on: boolean,
   onFailed: () => void,
 ): RefObject<number> {

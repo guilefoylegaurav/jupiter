@@ -10,7 +10,7 @@ export type EndReason = "pause" | "nothing-said" | "limit";
 export type SpokenRequest = { text: string; ended: EndReason };
 
 /**
- * What starts a turn: the wake word at rest, or any speech when Kestrel already expects some.
+ * What starts a turn: the wake word at rest, or any speech when Jupiter already expects some.
  * "hold" starts nothing; it only measures quiet, until a new card may listen.
  */
 export type Trigger = "wake-word" | "speech" | "hold";

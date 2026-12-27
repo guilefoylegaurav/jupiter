@@ -66,7 +66,7 @@ export function assessMenu(
   if (HARMLESS.test(item) || EDITING.test(item) || OPENS_DIALOG.test(item)) {
     return { kind: "routine", reason: "A familiar menu item with no sensitive effect detected." };
   }
-  return { kind: "unclear", reason: "It isn’t a menu item Kestrel recognises." };
+  return { kind: "unclear", reason: "It isn’t a menu item Jupiter recognises." };
 }
 
 /** Whether anything selected, or named inside the selection, runs when opened. */

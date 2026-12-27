@@ -33,7 +33,7 @@ export function recordingPath(now: Date): string {
   // The user looks for it by their own clock, not UTC.
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   const stamp = local.toISOString().slice(0, 19).replaceAll(":", ".").replace("T", " at ");
-  return join(homedir(), "Movies", `Kestrel ${stamp}.mp4`);
+  return join(homedir(), "Movies", `Jupiter ${stamp}.mp4`);
 }
 
 /** Writes the video and returns its path. */

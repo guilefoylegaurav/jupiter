@@ -46,12 +46,12 @@ function question(request: ApprovalRequest): string {
   const label = step.kind === "replace" ? "In the field now, will be lost" : "Text";
   const contents = request.contents
     .map(({ text, clipped, typedThisRun }) => {
-      const origin = typedThisRun ? "" : " (not all typed by Kestrel in this run)";
+      const origin = typedThisRun ? "" : " (not all typed by Jupiter in this run)";
       return `\n  ${label}: ${quote(text)}${clipped ? "… (only the start is shown)" : ""}${origin}`;
     })
     .join("");
   const hidden =
-    step.kind === "replace" && contents === "" ? `\n  ${label}: Kestrel can’t show it here` : "";
+    step.kind === "replace" && contents === "" ? `\n  ${label}: Jupiter can’t show it here` : "";
   const once = request.oneTimeOnly ? "\n  One-time approval only." : "";
   return `${stepText(step)} in ${quote(request.app)} — ${quote(request.window)}?${literal}\n  ${request.reason}${contents}${hidden}${where}${once}\n `;
 }

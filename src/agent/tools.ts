@@ -101,7 +101,7 @@ const MENU: ToolSpec = {
 const TYPE: ToolSpec = {
   name: "type",
   description:
-    "Type plain text. With id, into that field; without id, into the uniquely observed focused field. It INSERTS at the caret and keeps the existing text (only selected text is replaced), so send only the new text, never the text already there. Long text with line breaks is fine in one call in a textarea (such as a message body) or an empty focused scroll area; Kestrel may ask the user first, as for Return. Elsewhere, line breaks and tabs are the user's step. An editor may continue lists by itself after a line break.",
+    "Type plain text. With id, into that field; without id, into the uniquely observed focused field. It INSERTS at the caret and keeps the existing text (only selected text is replaced), so send only the new text, never the text already there. Long text with line breaks is fine in one call in a textarea (such as a message body) or an empty focused scroll area; Jupiter may ask the user first, as for Return. Elsewhere, line breaks and tabs are the user's step. An editor may continue lists by itself after a line break.",
   parameters: {
     type: "object",
     properties: { text: { type: "string" }, id: ITEM_ID },
@@ -143,7 +143,7 @@ const OPTIONS_MAX = 4;
 const ASK_USER: ToolSpec = {
   name: "ask_user",
   description:
-    "Ask the user a question the task and the window cannot answer, and wait for the answer. Call it alone or last in a reply. The answer is not approval: Kestrel still asks before actions that need it.",
+    "Ask the user a question the task and the window cannot answer, and wait for the answer. Call it alone or last in a reply. The answer is not approval: Jupiter still asks before actions that need it.",
   parameters: {
     type: "object",
     properties: {

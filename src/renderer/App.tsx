@@ -2,7 +2,7 @@ import { CaretUpIcon, PauseIcon, SquareIcon, XIcon } from "@phosphor-icons/react
 import { motion } from "motion/react";
 import { useCallback } from "react";
 
-import type { KestrelBridge, SurfaceSize, UiState } from "../ui/models.js";
+import type { JupiterBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay, hasTextToReview } from "./Display.js";
 import { ListeningStatus, MicrophoneButton, SpokenPause, Wave } from "./Listening.js";
@@ -24,7 +24,7 @@ const PANEL_HEIGHT: Partial<Record<SurfaceSize, string>> = {
   result: "auto",
 };
 
-export function App({ bridge }: { bridge: KestrelBridge }) {
+export function App({ bridge }: { bridge: JupiterBridge }) {
   const { state, error, send } = useBackend(bridge);
   const desired: SurfaceSize =
     !state || state.view.kind === "rest"
@@ -158,13 +158,13 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
               onClick={() => {
                 if (!active && !hearing && !drag.wasDragged()) void send({ type: "open" });
               }}
-              aria-label={hearing ? "Kestrel is listening" : "Open Kestrel command input"}
+              aria-label={hearing ? "Jupiter is listening" : "Open Jupiter command input"}
               title={
                 view.kind === "acting"
                   ? [statusApp, status].filter(Boolean).join(" · ")
                   : hearing
                     ? "Listening"
-                    : "Kestrel · Click to give a command, drag to move · Context usage unavailable"
+                    : "Jupiter · Click to give a command, drag to move · Context usage unavailable"
               }
             >
               {hearing ? (
@@ -193,7 +193,7 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
             >
               <div className="wordmark">
                 <CaretUpIcon size={18} weight="bold" />
-                <span>kestrel</span>
+                <span>jupiter</span>
               </div>
               <MicrophoneButton microphone={state.microphone} className="icon-button" send={send} />
               {view.kind !== "input" && (
@@ -219,14 +219,14 @@ export function App({ bridge }: { bridge: KestrelBridge }) {
                       ? "Stop run"
                       : view.kind === "input"
                         ? "Cancel input"
-                        : "Collapse Kestrel"
+                        : "Collapse Jupiter"
                   }
                   aria-label={
                     active
                       ? "Stop run"
                       : view.kind === "input"
                         ? "Cancel input"
-                        : "Collapse Kestrel"
+                        : "Collapse Jupiter"
                   }
                   onClick={active ? stop : collapse}
                 >

@@ -6,7 +6,7 @@ import type { Assessment, Decision, PermissionMode } from "./models.js";
 export function parsePermissionMode(value: string | undefined): PermissionMode {
   if (value === undefined || value === "ask") return "ask";
   if (value === "auto") return "auto";
-  throw new Error("KESTREL_APPROVAL_MODE must be ask or auto.");
+  throw new Error("JUPITER_APPROVAL_MODE must be ask or auto.");
 }
 
 export function decide(

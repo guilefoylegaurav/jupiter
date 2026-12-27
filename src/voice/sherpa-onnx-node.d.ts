@@ -1,4 +1,4 @@
-/** The package ships no types; this covers only what Kestrel uses. */
+/** The package ships no types; this covers only what Jupiter uses. */
 declare module "sherpa-onnx-node" {
   export type Stream = {
     acceptWaveform(wave: { sampleRate: number; samples: Float32Array }): void;

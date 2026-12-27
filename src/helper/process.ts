@@ -40,7 +40,7 @@ const TIMEOUT_MS = {
   read: 20_000,
   /** Validation read + perform + settle (up to 3 s) + the read afterwards. */
   act: 25_000,
-  /** The same, plus the longest timeline Kestrel sends (20 s). */
+  /** The same, plus the longest timeline Jupiter sends (20 s). */
   timeline: 45_000,
   /** Long enough for the user to answer macOS's own question about controlling the app. */
   script: 60_000,
@@ -66,7 +66,7 @@ type Pending = {
 };
 
 /**
- * Owns one kestrel-helper child process speaking JSON lines on stdin/stdout.
+ * Owns one jupiter-helper child process speaking JSON lines on stdin/stdout.
  * One request is in flight at a time: the task loop is sequential, and a
  * timer that starts while queued behind another request would be dishonest.
  * Replies are matched by the echoed `tag`, so a reply that arrives after its
@@ -216,7 +216,7 @@ export class HelperProcess {
   /** Writes the video to `out`, a new file. */
   async recordStop(recording: number, out: string, marks: RecordingMark[]): Promise<void> {
     await this.request(
-      { cmd: "record_stop", recording, out, marks, label: "Kestrel" },
+      { cmd: "record_stop", recording, out, marks, label: "Jupiter" },
       TIMEOUT_MS.recordStop,
     );
   }

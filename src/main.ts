@@ -3,10 +3,10 @@
  * With only an app name, prints its main window. With a task, runs the terminal agent.
  *
  * Usage: npm start -- [AppName] [task...]
- * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); KESTREL_MODEL is optional;
- * KESTREL_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
- * KESTREL_APPROVAL_MODE=auto never asks; default ask permits routine input. Both leave
- * passwords, payments and access grants to the user.
+ * The task needs GOOGLE_GENERATIVE_AI_API_KEY (environment or .env); JUPITER_MODEL is optional;
+ * JUPITER_SHOW_RESULTS=1 also prints what the model is told after each action (window text).
+ * JUPITER_APPROVAL_MODE=auto never asks; default ask permits routine input. Both leave
+ * passwords, payments and access grants to the user. Old KESTREL_* names still work (src/env.ts).
  */
 
 import { existsSync } from "node:fs";
@@ -14,6 +14,7 @@ import { existsSync } from "node:fs";
 import { app } from "electron";
 
 import { runTask } from "./agent/loop.js";
+import { setting } from "./env.js";
 import type { AppInfo, WindowInfo } from "./helper/models.js";
 import { helperPath } from "./helper/path.js";
 import { HelperProcess } from "./helper/process.js";
@@ -90,12 +91,12 @@ async function runAgent(
   };
   process.on("SIGINT", onInterrupt);
 
-  const model = process.env.KESTREL_MODEL ?? DEFAULT_GEMINI_MODEL;
+  const model = setting("MODEL") ?? DEFAULT_GEMINI_MODEL;
   // Opt-in, because result texts contain window content.
-  const showResults = process.env.KESTREL_SHOW_RESULTS === "1";
+  const showResults = setting("SHOW_RESULTS") === "1";
   console.log(`task: ${task}\napp: ${target.app} · model: ${model}`);
   const started = performance.now();
-  const mode = parsePermissionMode(process.env.KESTREL_APPROVAL_MODE);
+  const mode = parsePermissionMode(setting("APPROVAL_MODE"));
   const state = newRunState();
   try {
     trace = await RunTrace.open({ model, mode, request: task });

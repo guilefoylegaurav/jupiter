@@ -1,10 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
 import { UI_CHANNELS } from "./ui/channels.js";
-import type { CommandReply, Corner, KestrelBridge, UiState } from "./ui/models.js";
+import type { CommandReply, Corner, JupiterBridge, UiState } from "./ui/models.js";
 
 /** Bundled into one CJS file: sandboxed preloads cannot load arbitrary local modules. */
-const bridge: KestrelBridge = {
+const bridge: JupiterBridge = {
   command: (command) => ipcRenderer.invoke(UI_CHANNELS.command, command) as Promise<CommandReply>,
   getState: () => ipcRenderer.invoke(UI_CHANNELS.getState) as Promise<UiState>,
   subscribe(listener) {
@@ -30,4 +30,4 @@ const bridge: KestrelBridge = {
     ipcRenderer.invoke(UI_CHANNELS.hitTest, interactive) as Promise<void>,
 };
 
-contextBridge.exposeInMainWorld("kestrel", bridge);
+contextBridge.exposeInMainWorld("jupiter", bridge);

@@ -8,7 +8,7 @@ import "./styles.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing renderer root.");
 
-const bridge = window.kestrel;
+const bridge = window.jupiter;
 if (bridge) {
   window.addEventListener("error", () => {
     closeAfterRendererFailure(bridge);
@@ -26,7 +26,7 @@ createRoot(root).render(
       </RendererBoundary>
     ) : (
       <div className="bridge-notice">
-        <strong>Kestrel runs in Electron.</strong>
+        <strong>Jupiter runs in Electron.</strong>
         <p>Use npm run ui to open the floating assistant.</p>
       </div>
     )}

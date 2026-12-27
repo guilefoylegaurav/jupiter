@@ -1,10 +1,11 @@
 /** Instrument real boundaries; never change tool arguments, permissions, or delivery. */
 import type { ActionResult, ActionRunner, ModelClient, ModelEvent } from "../agent/models.js";
+import { setting } from "../env.js";
 import type { AskUser } from "../runner/models.js";
 import type { TraceSink } from "./models.js";
 
-/** Debugging only, because each cut reply is then waited for in full. */
-const FULL_REPLY = "KESTREL_TRACE_FULL_REPLY";
+/** JUPITER_TRACE_FULL_REPLY. Debugging only, because each cut reply is then waited for in full. */
+const FULL_REPLY = "TRACE_FULL_REPLY";
 
 /** Iterator wait excludes time the consumer spends executing tools/awaiting approval. */
 export function traceModel(model: ModelClient, trace: TraceSink | undefined): ModelClient {
@@ -78,7 +79,7 @@ export function traceModel(model: ModelClient, trace: TraceSink | undefined): Mo
           },
           content: { text },
         });
-        if (ending === "consumer_closed" && !signal.aborted && process.env[FULL_REPLY] === "1")
+        if (ending === "consumer_closed" && !signal.aborted && setting(FULL_REPLY) === "1")
           await recordRest(reply, requestId, trace);
         await reply.return?.();
       }

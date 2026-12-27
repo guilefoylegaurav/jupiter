@@ -93,7 +93,7 @@ export function Question({
         <button
           type="button"
           className="secondary-button"
-          title="Let Kestrel choose and tell you what it chose"
+          title="Let Jupiter choose and tell you what it chose"
           onClick={() => void reply({ kind: "skipped" })}
         >
           Skip

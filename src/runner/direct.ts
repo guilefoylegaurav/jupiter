@@ -36,7 +36,7 @@ export async function runScript(
   const why = refusedScript(action.source);
   if (why !== null) {
     return refused(
-      `Kestrel does not run this script because ${why}. Do not rewrite it to get around this; use the window or hand the step to the user.`,
+      `Jupiter does not run this script because ${why}. Do not rewrite it to get around this; use the window or hand the step to the user.`,
     );
   }
   if (picksByPosition(action.source, action.language)) {

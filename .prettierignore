@@ -5,4 +5,5 @@ helper/target/
 *.md
 .env
 .playwright-mcp/
+.jupiter-traces/
 .kestrel-traces/

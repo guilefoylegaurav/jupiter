@@ -312,7 +312,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
         continue;
       }
       if (event.type === "usage") {
-        // Arrives after the last call, so a reply Kestrel cuts itself never reports it; one the
+        // Arrives after the last call, so a reply Jupiter cuts itself never reports it; one the
         // provider ended early reports it with `cut`.
         deps.onEvent({ type: "usage", turn: task.turns, usage: event.usage });
         if (event.cut === true) reply.cut = true;
@@ -381,7 +381,7 @@ async function runReply(task: Task, deps: LoopDeps): Promise<Reply> {
       const nudge = afterResult(task, call, result);
       reply.calls.push({
         call,
-        result: nudge === null ? result.text : `${result.text}\n[Kestrel note: ${nudge}]`,
+        result: nudge === null ? result.text : `${result.text}\n[Jupiter note: ${nudge}]`,
         ...("image" in result ? { image: result.image } : {}),
       });
       deps.onEvent({ type: "action", call, result });

@@ -92,7 +92,7 @@ export function assessPointing(
   if (keys) {
     return {
       kind: "always-ask",
-      reason: "This plays keys and pointer input that Kestrel can’t check one by one.",
+      reason: "This plays keys and pointer input that Jupiter can’t check one by one.",
     };
   }
   if (TERMINAL_APP.test(app)) {
@@ -106,7 +106,7 @@ export function assessPointing(
     kind: "pointing",
     reason:
       input.op === "click_at"
-        ? "Kestrel only sees a picture of this spot and can’t be sure what a click there does."
+        ? "Jupiter only sees a picture of this spot and can’t be sure what a click there does."
         : "Dragging can move, reorder or change things.",
   };
 }

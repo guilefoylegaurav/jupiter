@@ -23,13 +23,13 @@ export function steerWords(instruction: string): string {
 export function steerMessage(instruction: string, window: string): ModelMessage {
   return {
     role: "user",
-    content: `${steerWords(instruction)}\n\n[Kestrel note: the run was paused while the user wrote this. ${window}]`,
+    content: `${steerWords(instruction)}\n\n[Jupiter note: the run was paused while the user wrote this. ${window}]`,
   };
 }
 
-/** Kestrel's own line to the model; the prompt says these do not change the task. */
+/** Jupiter's own line to the model; the prompt says these do not change the task. */
 export function noteMessage(text: string): ModelMessage {
-  return { role: "user", content: `[Kestrel note: ${text}]` };
+  return { role: "user", content: `[Jupiter note: ${text}]` };
 }
 
 /**

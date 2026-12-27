@@ -5,7 +5,7 @@ import type { Activity } from "../ui/models.js";
 /** Each shown activity stays readable this long before the next one replaces it. */
 export const MIN_ACTIVITY_MS = 500;
 
-/** Things Kestrel does to an app. Reading and thinking are background states. */
+/** Things Jupiter does to an app. Reading and thinking are background states. */
 const STEPS: ReadonlySet<Activity["kind"]> = new Set([
   "opening",
   "switching",

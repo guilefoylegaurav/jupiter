@@ -72,7 +72,7 @@ export type UiView =
       canPause: boolean;
     })
   /**
-   * `ready` once nothing is running; only then may Kestrel take the keyboard. `spoken` when
+   * `ready` once nothing is running; only then may Jupiter take the keyboard. `spoken` when
    * the user's speech paused it, so saying nothing more carries on.
    */
   | (RunView & {
@@ -82,7 +82,7 @@ export type UiView =
       spoken: boolean;
       heard: Heard | null;
     })
-  /** The agent waits for an answer; nothing runs meanwhile, so Kestrel may take the keyboard. */
+  /** The agent waits for an answer; nothing runs meanwhile, so Jupiter may take the keyboard. */
   | (RunView & {
       kind: "question";
       questionId: string;
@@ -159,7 +159,7 @@ export type Corner = { x: "left" | "right"; y: "top" | "bottom" };
 export type DragRequest =
   { stage: "start"; surface: { width: number; height: number } } | { stage: "move" | "end" };
 
-export type KestrelBridge = {
+export type JupiterBridge = {
   command(command: UiCommand): Promise<CommandReply>;
   getState(): Promise<UiState>;
   subscribe(listener: (state: UiState) => void): () => void;

@@ -17,7 +17,7 @@ import { pause } from "./pause.js";
 
 const POLL_MS = 500;
 const NO_SCREEN_RECORDING =
-  "macOS does not let Kestrel take pictures of windows. The user can allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart Kestrel. Carry on with the window text.";
+  "macOS does not let Jupiter take pictures of windows. The user can allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart Jupiter. Carry on with the window text.";
 
 /** The part of an item inside the window, in window points; null when none of it is in view. */
 export function pictureRegion(snapshot: WindowSnapshot, id: string): Frame | null {

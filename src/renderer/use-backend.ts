@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { KestrelBridge, UiCommand, UiState } from "../ui/models.js";
+import type { JupiterBridge, UiCommand, UiState } from "../ui/models.js";
 
-export function useBackend(bridge: KestrelBridge) {
+export function useBackend(bridge: JupiterBridge) {
   const [state, setState] = useState<UiState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,5 +38,5 @@ export function useBackend(bridge: KestrelBridge) {
 }
 
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : "Could not reach Kestrel.";
+  return error instanceof Error ? error.message : "Could not reach Jupiter.";
 }
