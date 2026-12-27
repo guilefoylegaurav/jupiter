@@ -5,7 +5,15 @@ import type {
   ApprovalControl,
   ApprovalRequest,
   ApprovalStep,
+  UiState,
 } from "../ui/models.js";
+
+/** Whether "Hey Jupiter" works now; there is no microphone control, so this is the only sign. */
+export function voiceStatus(state: UiState): string {
+  if (state.microphone === "on") return "Say “Hey Jupiter” and your request";
+  if (state.microphone === "starting") return "Voice starting…";
+  return state.microphoneIssue ? `Voice unavailable — ${state.microphoneIssue}` : "Voice off";
+}
 
 /**
  * Invisible format, direction and control characters could disguise displayed text: a lone

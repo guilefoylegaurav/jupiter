@@ -113,7 +113,9 @@ export type UiState = {
   issue: { kind: "permission" | "error" | "notice"; message: string } | null;
   /** "on" is the renderer's instruction to capture; leaving it stops the microphone. */
   microphone: "off" | "starting" | "on";
-  /** Why voice did not work; typed commands are unaffected. */
+  /** Why the microphone is off, kept until restart; set and cleared only with `microphone`. */
+  microphoneIssue: string | null;
+  /** Why voice just did not work, shown briefly; typed commands are unaffected. */
   voiceIssue: string | null;
   modelConfigured: boolean;
   /** Latest reported input count, not a sum or a percentage. */
@@ -125,7 +127,6 @@ export type UiCommand =
   /** Internal renderer-failure shutdown; no user-facing Quit control. */
   | { type: "quit" }
   | { type: "request-access" }
-  | { type: "microphone"; on: boolean }
   /** The renderer could not open the microphone, or lost it. */
   | { type: "microphone-failed" }
   | { type: "submit"; text: string }

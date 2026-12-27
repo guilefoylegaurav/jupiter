@@ -35,7 +35,7 @@ type Options = {
   model: string;
   mode: PermissionMode;
   onChange: (state: UiState) => void;
-  /** Asks macOS if needed. Called only after the user turns the microphone on. */
+  /** Asks macOS if needed. Called once, when the overlay starts the microphone. */
   allowMicrophone: () => Promise<boolean>;
 };
 
@@ -106,6 +106,7 @@ export class OverlaySession {
       desktopReady: false,
       issue: null,
       microphone: "off",
+      microphoneIssue: null,
       voiceIssue: null,
       modelConfigured: options.apiKey !== "",
       inputTokens: null,
@@ -150,13 +151,8 @@ export class OverlaySession {
       pending.settle(command.answer);
       return;
     }
-    if (command.type === "microphone") {
-      if (command.on) await this.startMicrophone();
-      else this.stopMicrophone();
-      return;
-    }
     if (command.type === "microphone-failed") {
-      this.stopMicrophone("The microphone isn’t available. Check it, then turn it on again.");
+      this.stopMicrophone("The microphone isn’t available. Check it, then restart Jupiter.");
       return;
     }
     if (this.run) throw new Error("Stop the current run and wait for it to finish first.");
@@ -284,9 +280,13 @@ export class OverlaySession {
     });
   }
 
-  private async startMicrophone(): Promise<void> {
+  /**
+   * Called once when the overlay is shown; there is no control to retry, so a failure leaves it
+   * off with a message saying what to fix before restarting. Never rejects.
+   */
+  async startMicrophone(): Promise<void> {
     if (this.state.microphone !== "off") return;
-    this.update({ microphone: "starting", voiceIssue: null });
+    this.update({ microphone: "starting", microphoneIssue: null, voiceIssue: null });
     let voice: VoiceInput | null = null;
     try {
       voice = await VoiceInput.open(this.options.apiKey, {
@@ -327,7 +327,7 @@ export class OverlaySession {
       });
       if (!(await this.options.allowMicrophone())) {
         throw new Error(
-          "macOS blocked the microphone. Allow it for Jupiter, or the app that started it, in Privacy & Security.",
+          "macOS blocked the microphone. Allow it for Jupiter, or the app that started it, in Privacy & Security, then restart Jupiter.",
         );
       }
       this.shutdown.signal.throwIfAborted();
@@ -335,13 +335,17 @@ export class OverlaySession {
       this.update({ microphone: "on" });
     } catch (error) {
       voice?.close();
-      this.update({ microphone: "off", voiceIssue: describe(error) });
+      const reason = describe(error);
+      this.update({ microphone: "off", microphoneIssue: reason, voiceIssue: reason });
     }
   }
 
-  /** Muting also drops a request that is still being spoken or transcribed. */
-  private stopMicrophone(voiceIssue: string | null = null): void {
-    // Still starting: nothing is captured yet, and the control waits for macOS's answer.
+  /**
+   * Turning it off also drops a request that is still being spoken or transcribed. A reason
+   * is shown once beside the bubble and kept for the text box until restart.
+   */
+  private stopMicrophone(reason: string | null = null): void {
+    // Still starting: nothing is captured yet, and starting checks for shutdown before turning on.
     if (!this.voice) return;
     if (this.state.view.kind === "listening") this.toRest();
     this.voice.close();
@@ -350,7 +354,7 @@ export class OverlaySession {
     this.heardFor = null;
     this.earlier = null;
     this.hear(null);
-    this.update({ microphone: "off", voiceIssue });
+    this.update({ microphone: "off", microphoneIssue: reason, voiceIssue: reason });
   }
 
   /** Sound collected for one decision never answers another, even before a turn starts. */
@@ -580,7 +584,7 @@ export class OverlaySession {
     }
     this.update({ view: { kind: "listening", transcript: text, ended: true } });
     await setup;
-    // Cancelled or muted while waiting.
+    // Cancelled, or the microphone turned off, while waiting.
     if (this.spokenSetup !== setup) return;
     this.spokenSetup = null;
     try {

@@ -86,6 +86,8 @@ export async function startOverlay(): Promise<void> {
   registerLifecycle(window, session, placement);
   await window.loadFile(rendererPath);
   window.showInactive();
+  // Audio comes from the page, so listening starts once it has loaded. A failure is shown, not thrown.
+  await session.startMicrophone();
 }
 
 /** Once, when a pause is reached; later updates must not pull focus back from the user. */
@@ -106,7 +108,7 @@ function releaseKeyboard(window: BrowserWindow): void {
   window.setFocusable(false);
 }
 
-/** The page may open the microphone, and nothing else, only while the user has it turned on. */
+/** The page may open the microphone, and nothing else, only while the session has it on. */
 function protectRenderer(
   window: BrowserWindow,
   rendererURL: string,

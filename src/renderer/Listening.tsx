@@ -1,13 +1,7 @@
-import {
-  MicrophoneIcon,
-  MicrophoneSlashIcon,
-  PlayIcon,
-  SquareIcon,
-  XIcon,
-} from "@phosphor-icons/react";
+import { PlayIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, type RefObject } from "react";
 
-import type { Heard, UiState, UiView } from "../ui/models.js";
+import type { Heard, UiView } from "../ui/models.js";
 import type { Send } from "./Composer.js";
 
 type ListeningView = Extract<UiView, { kind: "listening" }>;
@@ -151,35 +145,5 @@ export function HeardLine({
       <Wave level={level} still={still || heard?.ended === true} />
       <span>{heard?.transcript || prompt}</span>
     </div>
-  );
-}
-
-export function MicrophoneButton({
-  microphone,
-  className,
-  send,
-}: {
-  microphone: UiState["microphone"];
-  className: string;
-  send: Send;
-}) {
-  const on = microphone === "on";
-  const Icon = on ? MicrophoneIcon : MicrophoneSlashIcon;
-  return (
-    <button
-      type="button"
-      className={`${className} microphone ${on ? "is-on" : ""}`}
-      disabled={microphone === "starting"}
-      aria-pressed={on}
-      aria-label={on ? "Turn microphone off" : "Turn microphone on"}
-      title={
-        on
-          ? "Microphone on · Say “Hey Jupiter” · Click to turn off"
-          : "Microphone off · Click, then say “Hey Jupiter” and your request, which is sent to Google"
-      }
-      onClick={() => void send({ type: "microphone", on: !on })}
-    >
-      <Icon size={13} weight={on ? "fill" : "regular"} />
-    </button>
   );
 }

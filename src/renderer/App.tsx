@@ -5,7 +5,7 @@ import { useCallback } from "react";
 import type { JupiterBridge, SurfaceSize, UiState } from "../ui/models.js";
 import { Composer } from "./Composer.js";
 import { ApprovalDisplay, ResultDisplay, hasTextToReview } from "./Display.js";
-import { ListeningStatus, MicrophoneButton, SpokenPause, Wave } from "./Listening.js";
+import { ListeningStatus, SpokenPause, Wave } from "./Listening.js";
 import { PausedRun } from "./PausedRun.js";
 import { Question } from "./Question.js";
 import { useBackend } from "./use-backend.js";
@@ -14,7 +14,7 @@ import { useHeldActivity } from "./use-held-activity.js";
 import { useMicrophone } from "./use-microphone.js";
 import { useResultDismiss } from "./use-result-dismiss.js";
 import { SURFACE_MORPH_SECONDS, useSurface } from "./use-surface.js";
-import { activityText, namesItsApp, visible } from "./wording.js";
+import { activityText, namesItsApp, visible, voiceStatus } from "./wording.js";
 
 /** A result is as tall as its text, up to the shared maximum; the others are fixed. */
 const PANEL_HEIGHT: Partial<Record<SurfaceSize, string>> = {
@@ -158,13 +158,17 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
               onClick={() => {
                 if (!active && !hearing && !drag.wasDragged()) void send({ type: "open" });
               }}
-              aria-label={hearing ? "Jupiter is listening" : "Open Jupiter command input"}
+              aria-label={
+                hearing
+                  ? "Jupiter is listening"
+                  : `Open Jupiter command input. ${voiceStatus(state)}`
+              }
               title={
                 view.kind === "acting"
                   ? [statusApp, status].filter(Boolean).join(" · ")
                   : hearing
                     ? "Listening"
-                    : "Jupiter · Click to give a command, drag to move · Context usage unavailable"
+                    : `Jupiter · Click to give a command, drag to move · ${voiceStatus(state)} · Context usage unavailable`
               }
             >
               {hearing ? (
@@ -173,7 +177,6 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
                 <CaretUpIcon size={26} weight="bold" />
               )}
             </button>
-            <MicrophoneButton microphone={state.microphone} className="orb-badge" send={send} />
           </>
         )}
         {expanded && (
@@ -195,7 +198,6 @@ export function App({ bridge }: { bridge: JupiterBridge }) {
                 <CaretUpIcon size={18} weight="bold" />
                 <span>jupiter</span>
               </div>
-              <MicrophoneButton microphone={state.microphone} className="icon-button" send={send} />
               {view.kind !== "input" && (
                 <span className="header-caption" role="status">
                   {view.kind === "question"

@@ -46,7 +46,7 @@ export class VoiceInput {
       throw new Error("Voice needs GOOGLE_GENERATIVE_AI_API_KEY in .env. Add it, then restart.");
     }
     if (!(await modelsReady())) {
-      throw new Error("Voice files are missing. Run “npm run setup:voice”, then try again.");
+      throw new Error("Voice files are missing. Run “npm run setup:voice”, then restart Jupiter.");
     }
     const voice = new VoiceInput(apiKey, handlers);
     try {

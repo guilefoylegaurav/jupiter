@@ -34,9 +34,6 @@ export function parseCommand(value: unknown): UiCommand {
     case "request-access":
     case "microphone-failed":
       return { type: input.type };
-    case "microphone":
-      if (typeof input.on !== "boolean") throw new Error("Invalid microphone request.");
-      return { type: input.type, on: input.on };
     case "submit":
       return { type: input.type, text: string(input.text, MAX_COMMAND_LENGTH).trim() };
     case "stop":

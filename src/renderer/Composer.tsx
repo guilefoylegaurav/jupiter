@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 
 import type { UiCommand, UiState } from "../ui/models.js";
 import { CommandField } from "./CommandField.js";
+import { voiceStatus } from "./wording.js";
 
 export type Send = (command: UiCommand) => Promise<void>;
 
@@ -92,6 +93,11 @@ export function Composer({
           Preparing desktop context…
         </p>
       )}
+      {state.microphoneIssue && (
+        <p className="capture-status" role="status">
+          {voiceStatus(state)}
+        </p>
+      )}
       {!issue && !state.preparingContext && (
         <p className="permission-note">
           <ShieldCheckIcon size={13} /> Routine actions run automatically; approvals follow your
@@ -101,6 +107,8 @@ export function Composer({
       <div className="composer-bottom">
         <p className="privacy-note">
           App/window titles and relevant content are sent to Google.
+          <br />
+          “Hey Jupiter” is heard on this Mac; your requests and replies are sent to Google.
           <br />
           Every new run starts with fresh context.
         </p>
