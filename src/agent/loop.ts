@@ -22,7 +22,7 @@ import type {
   TaskEnd,
   ToolCall,
 } from "./models.js";
-import { SYSTEM_PROMPT } from "./prompt.js";
+import { SYSTEM_PROMPT, showsWholeWindow } from "./prompt.js";
 import { ReplyPaused, type Steering } from "./steering.js";
 import { DONE_ONLY, TOOLS, parseDone, parseNote } from "./tools.js";
 import { NOTED } from "./notes.js";
@@ -449,7 +449,9 @@ function replyBoundary(result: ActionResult): string | null {
 
 /** Updates unseen results and guards; returns a note for the model, if any. */
 function afterResult(task: Task, call: ToolCall, result: ActionResult): string | null {
-  if (result.kind === "observed") {
+  // A sent input whose result shows the whole window, read afterwards, shows earlier unclear
+  // effects there as well as a read would (a Send click after a dropped paste, 2026-12-27).
+  if (result.kind === "observed" || (result.kind === "sent" && showsWholeWindow(result.text))) {
     task.unseen = task.unseen.filter((item) => item.scope !== (result.scope ?? null));
   }
   if (

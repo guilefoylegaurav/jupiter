@@ -101,7 +101,7 @@ const MENU: ToolSpec = {
 const TYPE: ToolSpec = {
   name: "type",
   description:
-    "Type plain text. With id, into that field; without id, into the uniquely observed focused field. It INSERTS at the caret and keeps the existing text (only selected text is replaced), so send only the new text, never the text already there. Line breaks work only in a textarea or an empty focused scroll area, usually after asking the user; elsewhere, and for tabs, typing them is the user's step. An editor may continue lists by itself after a line break.",
+    "Type plain text. With id, into that field; without id, into the uniquely observed focused field. It INSERTS at the caret and keeps the existing text (only selected text is replaced), so send only the new text, never the text already there. Long text with line breaks is fine in one call in a textarea (such as a message body) or an empty focused scroll area; Kestrel may ask the user first, as for Return. Elsewhere, line breaks and tabs are the user's step. An editor may continue lists by itself after a line break.",
   parameters: {
     type: "object",
     properties: { text: { type: "string" }, id: ITEM_ID },

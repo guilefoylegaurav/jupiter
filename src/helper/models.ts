@@ -19,6 +19,27 @@ export type WindowInfo = {
   frame: Frame;
 };
 
+/** One web area of a window, as its engine reports it; each field is null when not reported. */
+export type PageState = {
+  /** Relative to the window's corner, like snapshot frames. */
+  frame: Frame | null;
+  loaded: boolean | null;
+  busy: boolean | null;
+  /** 0 to 1. */
+  progress: number | null;
+};
+
+/**
+ * The web areas of a window. Not found: the window could not be identified by its id. Not
+ * complete: the helper stopped walking early, so a missing page proves nothing.
+ */
+export type WindowPages = {
+  windowFound: boolean;
+  complete: boolean;
+  title: string | null;
+  pages: PageState[];
+};
+
 /** One menu bar item; the Apple menu is never listed. */
 export type MenuEntry = {
   /** Titles from the menu bar down, like ["File", "Export", "PDF…"]. */

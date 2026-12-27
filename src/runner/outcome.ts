@@ -48,13 +48,13 @@ export async function observeOutcome(options: {
   signal: AbortSignal;
 }): Promise<Outcome> {
   const { before, typed, scrolled, settling, caret, read, signal } = options;
-  let outcome = compare(before, options.first, typed, scrolled);
+  let outcome = outcomeOf(before, options.first, typed, scrolled);
   const readAfter = async (ms: number): Promise<boolean> => {
     await pause(ms, signal);
     if (signal.aborted) return false;
     const after = await read();
     if (after === null) return false;
-    outcome = compare(before, after, typed, scrolled);
+    outcome = outcomeOf(before, after, typed, scrolled);
     return true;
   };
   const confirm = async (): Promise<Outcome> => {
@@ -76,7 +76,8 @@ function isVisible(outcome: Outcome): boolean {
   return outcome.textShown ?? (outcome.moved === true || outcome.changes.length > 0);
 }
 
-function compare(
+/** What `after` shows of the input, compared with the window before it. */
+export function outcomeOf(
   before: WindowSnapshot,
   after: WindowSnapshot,
   typed: TypedText | null,

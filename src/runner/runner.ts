@@ -39,7 +39,8 @@ import { prepareInput } from "./input.js";
 import { pictureRegion, takePicture, waitForWindow } from "./look.js";
 import { DISABLED, prepareMenu, renderMenus } from "./menus.js";
 import type { AskUser, Target } from "./models.js";
-import { observeOutcome } from "./outcome.js";
+import { showsNewPage, waitForPage } from "./navigation.js";
+import { observeOutcome, outcomeOf } from "./outcome.js";
 import { pause } from "./pause.js";
 import { isPlacing, recordPlace } from "./placing.js";
 import { preparePoint } from "./pointing.js";
@@ -479,16 +480,40 @@ export class HelperRunner implements ActionRunner {
       return { ...sent, text, delivery: "delivered", effect };
     }
     const caret = movesCaret(input, before);
-    const outcome = await observeOutcome({
+    const typed = typedInto(input);
+    const scrolled = input.op === "scroll" ? input : null;
+    let outcome = await observeOutcome({
       before,
       first: after,
-      typed: typedInto(input),
-      scrolled: input.op === "scroll" ? input : null,
+      typed,
+      scrolled,
       settling: settlingOf(input, before),
       caret,
       read: () => this.readAgain(),
       signal,
     });
+    // Delivered input may have opened a page; this waits for it and sends nothing.
+    const page = await waitForPage({
+      helper: this.deps.helper,
+      target: this.deps.target,
+      input,
+      before,
+      after: outcome.after,
+      signal,
+      isPaused: () => this.deps.isPaused?.() ?? false,
+      trace: this.deps.trace,
+    });
+    let pageKind = page.kind;
+    if (page.readAgain && !signal.aborted && !(this.deps.isPaused?.() ?? false)) {
+      const fresh = await this.readAgain();
+      if (fresh) outcome = outcomeOf(before, fresh, typed, scrolled);
+      // A load is confirmed only by a window, read afterwards, that shows another page: an
+      // area that went missing and came back is the old page, not a loaded new one.
+      if (pageKind === "loaded" && !(fresh && showsNewPage(before, fresh))) pageKind = "unsettled";
+      else if (!fresh && pageKind !== "none") pageKind = "unsettled";
+    } else if (pageKind === "loaded") {
+      pageKind = "unsettled";
+    }
     const { changes, textShown, moved } = outcome;
     this.deps.trace?.({
       type: "input.observed",
@@ -496,7 +521,16 @@ export class HelperRunner implements ActionRunner {
       content: { changes: renderChanges(changes) },
     });
     this.shown = outcome.after;
-    return describeEffect({ action, input, result, before, outcome, caret, waitedForUser });
+    return describeEffect({
+      action,
+      input,
+      result,
+      before,
+      outcome,
+      caret,
+      waitedForUser,
+      page: pageKind,
+    });
   }
 
   /** Nothing was sent. A stale target comes with a fresh read, so the model can replan at once. */

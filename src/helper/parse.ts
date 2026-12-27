@@ -11,9 +11,11 @@ import {
   type Frame,
   type HelperFailure,
   type MenuEntry,
+  type PageState,
   type ScriptResult,
   type SnapshotNode,
   type WindowInfo,
+  type WindowPages,
   type WindowPicture,
   type WindowSnapshot,
 } from "./models.js";
@@ -62,6 +64,35 @@ export function parseWindows(reply: Reply): WindowInfo[] {
       frame: frame(win.frame, "frame"),
     };
   });
+}
+
+export function parsePages(reply: Reply): WindowPages {
+  return {
+    windowFound: bool(reply, "window_found"),
+    complete: bool(reply, "complete"),
+    title: strOrNull(reply, "title"),
+    pages: list(reply, "pages").map((item): PageState => {
+      const page = object(item, "pages[]");
+      const area = page.frame === null ? null : frame(page.frame, "pages[].frame");
+      if (area && !(isFiniteRect(area) && area.w > 0 && area.h > 0)) {
+        throw badReply('"pages[].frame" is not a finite area');
+      }
+      const progress = numOrNull(page, "progress");
+      if (progress !== null && !(Number.isFinite(progress) && progress >= 0 && progress <= 1)) {
+        throw badReply('"pages[].progress" is not between 0 and 1');
+      }
+      return {
+        frame: area,
+        loaded: boolOrNull(page, "loaded"),
+        busy: boolOrNull(page, "busy"),
+        progress,
+      };
+    }),
+  };
+}
+
+function isFiniteRect({ x, y, w, h }: Frame): boolean {
+  return [x, y, w, h].every(Number.isFinite);
 }
 
 export function parseMenus(reply: Reply): MenuEntry[] {
@@ -251,5 +282,12 @@ function numOrNull(obj: Reply, key: string): number | null {
 function bool(obj: Reply, key: string): boolean {
   const value = obj[key];
   if (typeof value !== "boolean") throw badReply(`"${key}" is not a boolean`);
+  return value;
+}
+
+function boolOrNull(obj: Reply, key: string): boolean | null {
+  const value = obj[key];
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "boolean") throw badReply(`"${key}" is not a boolean or null`);
   return value;
 }

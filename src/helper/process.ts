@@ -13,6 +13,7 @@ import {
   type ScriptLanguage,
   type ScriptResult,
   type WindowInfo,
+  type WindowPages,
   type WindowPicture,
   type WindowSnapshot,
 } from "./models.js";
@@ -22,6 +23,7 @@ import {
   parseActReply,
   parseApps,
   parseMenus,
+  parsePages,
   parsePicture,
   parsePing,
   parseRecording,
@@ -151,6 +153,14 @@ export class HelperProcess {
   /** Reads one window. The helper records this read as delivered to the caller. */
   async read(pid: number, window: number): Promise<WindowSnapshot> {
     return parseSnapshot(await this.request({ cmd: "read", pid, window }, TIMEOUT_MS.read));
+  }
+
+  /**
+   * Whether the window's web pages are loading. Reads no page content and sends no input. The
+   * caller bounds the wait; a late reply is dropped by its tag.
+   */
+  async pages(pid: number, window: number, timeoutMs: number): Promise<WindowPages> {
+    return parsePages(await this.request({ cmd: "pages", pid, window }, timeoutMs));
   }
 
   /**

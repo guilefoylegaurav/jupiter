@@ -36,6 +36,10 @@
 //!   `expect_size:[w,h]` and the `picture` they were chosen from: `click_at` (`x`,`y`,`button`?,`count`?), `scroll_at`
 //!   (`x`,`y`,`dx`,`dy`, `repeat` times), `drag` (`from`,`to`), `timeline` (`events`, Hush's
 //!   "MS VERB ARGS" lines).
+//! - `{"cmd":"pages","pid":N,"window":W}` → `window_found`, `complete`, `title` and
+//!   `pages[]` (`frame` relative to the window, `loaded`, `busy`, `progress`, each null
+//!   when not reported): the window's web areas, for telling whether a page is still
+//!   loading. See `pages.rs`.
 //! - `{"cmd":"menus","pid":N}` → every menu bar item: `path`, `shortcut`, `enabled`.
 //! - `{"cmd":"press_menu","pid":N,"path":[..],"nonce":..}`: for an app with no window.
 //! - `{"cmd":"see","pid":N,"window":W,"region":[x,y,w,h]?,"max_width":N?}` →
@@ -61,6 +65,7 @@
 //!   reported (a lag of under 20 ms was measured in Chrome).
 
 mod accessibility;
+mod pages;
 mod picture;
 mod pointer;
 mod registry;
@@ -992,6 +997,13 @@ impl Helper {
                 })).collect::<Vec<_>>()}))
             }
             "read" => self.read_cmd(req),
+            "pages" => {
+                let pid = u(req, "pid")? as u32;
+                let win = self.window(pid, req)?;
+                let mut reply = pages::pages(pid, &win).map_err(hush_err)?;
+                reply["ok"] = json!(true);
+                Ok(reply)
+            }
             // Every `Err` from `act_cmd` is a refusal before anything was
             // performed, so say so explicitly: a caller can then treat any
             // other failure reply as "unclear whether it went out". Errors

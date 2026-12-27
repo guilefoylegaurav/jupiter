@@ -56,7 +56,7 @@ export const WINDOW_TOOLS: ToolSpec[] = [
   ),
   spec(
     "paste",
-    "Insert text at the caret, or over the selected passage, in one step, without using the clipboard. Line breaks go in as text instead of Return, so prefer it to type for several lines in a large text area. If the field does not show the text, use type.",
+    "Insert text at the caret, or over the selected passage, in one step, without using the clipboard, in a native app's text area such as TextEdit or Notes. Line breaks go in as text instead of Return. It does not work in fields inside web pages (browsers, and apps like Slack or Notion); use type there. If the field does not show the text, check it with read or see before entering it again with type.",
     { id: ITEM_ID, text: { type: "string" } },
   ),
   spec("select", "Select a row or list item without opening it.", { id: ITEM_ID }),

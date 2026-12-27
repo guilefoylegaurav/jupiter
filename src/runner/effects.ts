@@ -7,6 +7,7 @@ import { comparable, fieldText } from "../observation/field.js";
 import { isTextEntry, webAncestor } from "../policy/context.js";
 import type { InputAction } from "./action.js";
 import { pictureRegion } from "./look.js";
+import type { PageWait } from "./navigation.js";
 import { contentMoved, type Outcome, type Settling, type TypedText } from "./outcome.js";
 import { changesText, receipt, scrollText, targetKey } from "./report.js";
 
@@ -81,8 +82,7 @@ export function clickMark(
   return shown && { at_ms, x: shown.x + shown.w / 2, y: shown.y + shown.h / 2, gesture: "click" };
 }
 
-/** The result of an input that was delivered and whose window could be read afterwards. */
-export function describeEffect(delivery: {
+type Delivered = {
   action: InputAction;
   input: ActInput;
   result: Extract<ActResult, { kind: "sent" }>;
@@ -90,7 +90,31 @@ export function describeEffect(delivery: {
   outcome: Outcome;
   caret: boolean;
   waitedForUser: boolean;
-}): ActionResult {
+};
+
+const PAGE_NOT_READY = {
+  loading: "The page was still loading when Kestrel stopped waiting.",
+  unsettled:
+    "Kestrel could not confirm that the new page finished loading; it may still be on its way.",
+} as const;
+
+/**
+ * The result of an input that was delivered and whose window could be read afterwards. A
+ * page not known to have loaded leaves the effect unknown and not quiet, so the reply ends
+ * there and the model looks again before acting on the page.
+ */
+export function describeEffect(delivery: Delivered & { page: PageWait["kind"] }): ActionResult {
+  const described = describeDelivered(delivery);
+  const { page } = delivery;
+  if (described.kind !== "sent" || page === "none") return described;
+  if (page === "loaded") {
+    return { ...described, text: `${described.text}\nThe page finished loading.` };
+  }
+  const text = `${described.text}\n${PAGE_NOT_READY[page]} Use wait for something you expect on it before acting there; do not open the address or link again.`;
+  return { ...described, text, effect: "unknown", quiet: false };
+}
+
+function describeDelivered(delivery: Delivered): ActionResult {
   const { action, input, result, before, outcome, caret, waitedForUser } = delivery;
   const { after, changes, moved } = outcome;
   const done = `${receipt(action)} (${result.performed}).`;
@@ -104,6 +128,10 @@ export function describeEffect(delivery: {
     waitedForUser,
   } as const;
 
+  if (outcome.textShown === false && input.op === "paste") {
+    const text = `${done} The field does not show the pasted text. Do not enter it again yet: read the window or see the field first. Only if the text is not there, type the same full text, line breaks included; do not shorten it. ${changesText(changes, after)}`;
+    return { ...sent, text, effect: "unknown" };
+  }
   if (outcome.textShown === false && !holdsReplacement(input, after)) {
     const text = `${done} The field does not show the typed text, so it may not have arrived. Do not type it again before checking with read. ${changesText(changes, after)}`;
     return { ...sent, text, effect: "unknown" };

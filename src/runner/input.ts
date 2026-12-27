@@ -125,6 +125,13 @@ function itemInput(
     case "set_value":
     case "select_text":
       if (!isTextEntry(current)) return fail("That item is not a text field.");
+      // Chrome accepts the helper's paste into a page and drops it (Gmail, 2026-12-27), and so
+      // do Electron and WebKit pages (Cua's type_text notes). Refused before anything is sent.
+      if (action.tool === "paste" && webAncestor(snapshot, current) !== null) {
+        return fail(
+          "paste does not reach fields inside web pages. Use type with the same full text, line breaks included; do not shorten it.",
+        );
+      }
       if (action.tool === "set_value" && !current.actions.includes("set_value")) {
         return fail("This field cannot be replaced at once. Select its text and type instead.");
       }
